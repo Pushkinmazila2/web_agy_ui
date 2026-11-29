@@ -83,6 +83,27 @@ docker compose logs -f        # первый старт: apt, agy и Monaco ка
 - `agentMode: auto` недоступен для business/enterprise-аккаунтов (agy в этом случае стартует в `default`).
 - `--dangerously-skip-permissions` отключает все подтверждения. Включайте, только если понимаете последствия: агент работает с правами контейнера.
 
+## Настройка MCP серверов (Model Context Protocol)
+
+Кнопка **🔌 MCP** в панели терминала открывает графический интерфейс управления MCP-интеграциями:
+
+- **Окно «MCP»**:
+  - **Серверы**: список активных и отключенных серверов с бейджами (`Global` / `Project`, `stdio` / `http`, `Включен` / `Выключен`). Кнопка «🔍 Проверить» запускает сервер в тестовом режиме и инспектирует обнаруженные инструменты (`tools/list`). Временное включение/выключение без удаления.
+  - **＋ Добавить сервер**: ручная настройка `stdio` (команда, аргументы, переменные окружения `KEY=VALUE`) или `Streamable HTTP` (URL) с возможностью протестировать соединение до сохранения.
+  - **⚡ Каталог пресетов**: добавление популярных серверов в один клик:
+    - 🧠 **Memory** (`@modelcontextprotocol/server-memory`) — база знаний и память агента между диалогами
+    - 🌐 **Fetch** (`@modelcontextprotocol/server-fetch`) — скачивание и парсинг веб-страниц
+    - 🗄️ **Filesystem** (`@modelcontextprotocol/server-filesystem`) — доступ к локальным папкам
+    - 📦 **SQLite** (`@modelcontextprotocol/server-sqlite`) — запросы к SQLite-базам
+    - 🐙 **GitHub** (`@modelcontextprotocol/server-github`) — issues, PR и репозитории
+    - 🐘 **PostgreSQL** (`@modelcontextprotocol/server-postgres`) — подключение к PostgreSQL
+    - 🔍 **Brave Search** (`@modelcontextprotocol/server-brave-search`) — веб-поиск
+    - 🎭 **Puppeteer** (`@modelcontextprotocol/server-puppeteer`) — автоматизация браузера
+- **Где сохраняются**:
+  - Глобально: `~/.gemini/config/mcp_config.json` (доступны во всех проектах).
+  - Для проекта: `projects/<id>/.agents/mcp_config.json`.
+- После сохранения кнопка «Перезапустить сессию агента (-c)» позволяет сразу применить новые инструменты к агенту без потери контекста беседы.
+
 ## Языки интерфейса (i18n)
 
 В панели терминала доступна кнопка переключения языка **🌐 RU / EN**:

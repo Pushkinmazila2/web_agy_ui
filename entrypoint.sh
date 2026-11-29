@@ -6,18 +6,20 @@ PROXY="${PROXY_URL:-socks5h://vless-client:1080}"
 AGY_URL="${AGY_DWNL_URL:-}"
 log() { echo "[entrypoint] $*"; }
 
-# ── прокси для curl и apt ──
+# ── прокси для curl, apt и npm ──
 echo "proxy = \"$PROXY\"" > /root/.curlrc
 printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$PROXY" "$PROXY" > /etc/apt/apt.conf.d/80proxy
+echo "proxy=\"$PROXY\"" > /root/.npmrc
+echo "https-proxy=\"$PROXY\"" >> /root/.npmrc
 
 # ── пакеты (пропускается, если всё уже стоит) ──
 need=0
-for c in python3 git curl nc ssh tar; do command -v "$c" >/dev/null 2>&1 || need=1; done
+for c in python3 git curl nc ssh tar node npm; do command -v "$c" >/dev/null 2>&1 || need=1; done
 python3 -c 'import aiohttp, pyte, aiohttp_socks' 2>/dev/null || need=1
 if [ "$need" = 1 ]; then
   log "устанавливаю пакеты через прокси…"
   if ! (apt-get update && apt-get install -yq --no-install-recommends \
-        python3 python3-aiohttp python3-pyte python3-aiohttp-socks git curl ca-certificates tar netcat-openbsd openssh-client less procps nano); then
+        python3 python3-aiohttp python3-pyte python3-aiohttp-socks git curl ca-certificates tar netcat-openbsd openssh-client less procps nano nodejs npm); then
     log "ОШИБКА: не удалось установить пакеты (проверьте прокси $PROXY)"
   fi
 fi

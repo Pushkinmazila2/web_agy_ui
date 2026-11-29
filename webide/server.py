@@ -940,6 +940,327 @@ async def api_agy_restart(request):
     return web.json_response({"ok": True})
 
 
+# ───────────────────────── MCP (Model Context Protocol) ─────────────────────────
+GLOBAL_MCP_PATH = Path(os.environ.get("AGY_GLOBAL_MCP", Path.home() / ".gemini" / "config" / "mcp_config.json"))
+
+
+def read_mcp_file(path: Path):
+    """(servers: dict, disabled: dict, exists: bool, error: str|None)"""
+    if not path.is_file():
+        return {}, {}, False, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {}, {}, True, str(e)
+    if not isinstance(data, dict):
+        return {}, {}, True, "в файле не JSON-объект"
+    servers = data.get("mcpServers") or {}
+    disabled = data.get("_disabledMcpServers") or {}
+    if not isinstance(servers, dict):
+        servers = {}
+    if not isinstance(disabled, dict):
+        disabled = {}
+    clean_servers = {}
+    for k, v in servers.items():
+        if isinstance(v, dict):
+            if v.get("disabled") is True:
+                vc = dict(v)
+                vc.pop("disabled", None)
+                disabled[k] = vc
+            else:
+                clean_servers[k] = v
+    return clean_servers, disabled, True, None
+
+
+def write_mcp_file(path: Path, servers: dict, disabled: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = {"mcpServers": servers}
+    if disabled:
+        out["_disabledMcpServers"] = disabled
+    bak = path.with_name(path.name + ".webide-bak")
+    if path.is_file():
+        try:
+            shutil.copy2(path, bak)
+        except OSError:
+            pass
+    tmp = path.with_name(f".tmp.{path.name}.{os.getpid()}")
+    tmp.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(path)
+
+
+def get_mcp_path_and_scope(scope: str, pid: str | None = None) -> tuple[Path, str]:
+    if scope == "project" and pid:
+        proj = get_project(pid)
+        proj_dir = Path(proj["path"])
+        if (proj_dir / "mcp_config.json").is_file():
+            return proj_dir / "mcp_config.json", proj["name"]
+        return proj_dir / ".agents" / "mcp_config.json", proj["name"]
+    return GLOBAL_MCP_PATH, "Global"
+
+
+async def api_mcp_get(request):
+    pid = request.query.get("project")
+    g_servers, g_disabled, g_exists, g_err = read_mcp_file(GLOBAL_MCP_PATH)
+    res = {
+        "global": {
+            "path": str(GLOBAL_MCP_PATH),
+            "exists": g_exists,
+            "error": g_err,
+            "servers": g_servers,
+            "disabled": g_disabled,
+        },
+        "env": {
+            "has_node": shutil.which("node") is not None,
+            "has_npm": shutil.which("npm") is not None,
+            "has_npx": shutil.which("npx") is not None,
+            "has_python3": shutil.which("python3") is not None,
+            "has_uv": (shutil.which("uv") is not None) or (shutil.which("uvx") is not None),
+        }
+    }
+    if pid:
+        try:
+            p_path, p_name = get_mcp_path_and_scope("project", pid)
+            p_servers, p_disabled, p_exists, p_err = read_mcp_file(p_path)
+            res["project"] = {
+                "id": pid,
+                "name": p_name,
+                "path": str(p_path),
+                "exists": p_exists,
+                "error": p_err,
+                "servers": p_servers,
+                "disabled": p_disabled,
+            }
+        except web.HTTPNotFound:
+            pass
+    return web.json_response(res)
+
+
+async def api_mcp_save(request):
+    b = await request.json()
+    scope = b.get("scope", "global")
+    pid = b.get("project")
+    server_id = (b.get("id") or "").strip()
+    old_id = (b.get("oldId") or "").strip()
+    enabled = bool(b.get("enabled", True))
+    cfg = b.get("config") or {}
+
+    if not server_id or not re.match(r"^[a-zA-Z0-9_\-\.]+$", server_id):
+        raise web.HTTPBadRequest(text="Имя сервера должно состоять из латинских букв, цифр, дефисов и точек")
+
+    transport = b.get("transport", "stdio")
+    cleaned_cfg = {}
+    if transport == "http" or "url" in cfg:
+        url = (cfg.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise web.HTTPBadRequest(text="URL должен начинаться с http:// или https://")
+        cleaned_cfg["url"] = url
+    else:
+        cmd = (cfg.get("command") or "").strip()
+        if not cmd:
+            raise web.HTTPBadRequest(text="Укажите исполняемую команду (command)")
+        cleaned_cfg["command"] = cmd
+        args = cfg.get("args")
+        if isinstance(args, list):
+            cleaned_cfg["args"] = [str(a) for a in args]
+        elif isinstance(args, str) and args.strip():
+            try:
+                cleaned_cfg["args"] = shlex.split(args.strip())
+            except Exception:
+                cleaned_cfg["args"] = args.strip().split()
+        env = cfg.get("env")
+        if isinstance(env, dict):
+            cleaned_cfg["env"] = {str(k): str(v) for k, v in env.items() if str(k).strip()}
+
+    target_path, _ = get_mcp_path_and_scope(scope, pid)
+    servers, disabled, _, err = read_mcp_file(target_path)
+    if err and not b.get("force"):
+        raise web.HTTPConflict(text=f"Файл конфига повреждён ({err}). Сохраните с перезаписью или исправьте вручную.")
+
+    if old_id and old_id != server_id:
+        servers.pop(old_id, None)
+        disabled.pop(old_id, None)
+
+    if enabled:
+        servers[server_id] = cleaned_cfg
+        disabled.pop(server_id, None)
+    else:
+        disabled[server_id] = cleaned_cfg
+        servers.pop(server_id, None)
+
+    try:
+        write_mcp_file(target_path, servers, disabled)
+    except OSError as e:
+        raise web.HTTPInternalServerError(text=f"Не удалось записать {target_path}: {e}")
+
+    return web.json_response({"ok": True, "id": server_id, "path": str(target_path)})
+
+
+async def api_mcp_toggle(request):
+    b = await request.json()
+    scope = b.get("scope", "global")
+    pid = b.get("project")
+    server_id = (b.get("id") or "").strip()
+    target_path, _ = get_mcp_path_and_scope(scope, pid)
+    servers, disabled, exists, err = read_mcp_file(target_path)
+    if not exists or err:
+        raise web.HTTPBadRequest(text=f"Конфиг не найден или повреждён ({err})")
+
+    if server_id in servers:
+        disabled[server_id] = servers.pop(server_id)
+        now_enabled = False
+    elif server_id in disabled:
+        servers[server_id] = disabled.pop(server_id)
+        now_enabled = True
+    else:
+        raise web.HTTPNotFound(text=f"Сервер {server_id} не найден")
+
+    write_mcp_file(target_path, servers, disabled)
+    return web.json_response({"ok": True, "id": server_id, "enabled": now_enabled})
+
+
+async def api_mcp_delete(request):
+    b = await request.json()
+    scope = b.get("scope", "global")
+    pid = b.get("project")
+    server_id = (b.get("id") or "").strip()
+    target_path, _ = get_mcp_path_and_scope(scope, pid)
+    servers, disabled, exists, _ = read_mcp_file(target_path)
+    if not exists:
+        return web.json_response({"ok": True})
+
+    servers.pop(server_id, None)
+    disabled.pop(server_id, None)
+    write_mcp_file(target_path, servers, disabled)
+    return web.json_response({"ok": True})
+
+
+async def api_mcp_test(request):
+    b = await request.json()
+    transport = b.get("transport", "stdio")
+    cfg = b.get("config") or {}
+    url = cfg.get("url") or b.get("url")
+    cmd = cfg.get("command") or b.get("command")
+    args = cfg.get("args") or b.get("args") or []
+    if isinstance(args, str):
+        try:
+            args = shlex.split(args)
+        except Exception:
+            args = args.split()
+    env = dict(os.environ)
+    custom_env = cfg.get("env") or b.get("env") or {}
+    if isinstance(custom_env, dict):
+        for k, v in custom_env.items():
+            env[str(k)] = str(v)
+
+    if transport == "http" or url:
+        if not url:
+            return web.json_response({"ok": False, "error": "Не указан URL"})
+        try:
+            init_payload = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "webide", "version": "1.0"}
+                }
+            }
+            import aiohttp
+            async with aiohttp.ClientSession() as sess:
+                async with sess.post(url, json=init_payload, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                    if resp.status >= 400:
+                        return web.json_response({"ok": False, "error": f"HTTP {resp.status}: {await resp.text()}"})
+                    data = await resp.json()
+                    server_info = (data.get("result") or {}).get("serverInfo", {})
+            return web.json_response({"ok": True, "serverInfo": server_info, "tools": []})
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)})
+
+    if not cmd:
+        return web.json_response({"ok": False, "error": "Не указана команда запуска (command)"})
+
+    full_cmd = [cmd] + [str(a) for a in args]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *full_cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env
+        )
+    except FileNotFoundError:
+        return web.json_response({"ok": False, "error": f"Команда не найдена: {cmd}. Убедитесь, что пакет установлен."})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": f"Ошибка запуска процесса: {e}"})
+
+    try:
+        init_req = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "webide-tester", "version": "1.0"}
+            }
+        }) + "\n"
+        proc.stdin.write(init_req.encode("utf-8"))
+        await proc.stdin.drain()
+
+        init_resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=10.0)
+        if not init_resp_line:
+            err_out = await proc.stderr.read(1024)
+            return web.json_response({"ok": False, "error": f"Сервер закрыл stdout без ответа. stderr: {err_out.decode('utf-8', 'replace')}"})
+
+        init_data = json.loads(init_resp_line.decode("utf-8"))
+        server_info = (init_data.get("result") or {}).get("serverInfo", {})
+
+        proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n").encode("utf-8"))
+        await proc.stdin.drain()
+
+        tools_req = json.dumps({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }) + "\n"
+        proc.stdin.write(tools_req.encode("utf-8"))
+        await proc.stdin.drain()
+
+        tools_resp_line = await asyncio.wait_for(proc.stdout.readline(), timeout=8.0)
+        tools = []
+        if tools_resp_line:
+            tools_data = json.loads(tools_resp_line.decode("utf-8"))
+            tools = (tools_data.get("result") or {}).get("tools", [])
+
+        return web.json_response({
+            "ok": True,
+            "serverInfo": server_info,
+            "tools": tools,
+            "toolsCount": len(tools)
+        })
+    except asyncio.TimeoutError:
+        return web.json_response({"ok": False, "error": "Таймаут ожидания ответа MCP-сервера (10 сек)"})
+    except Exception as e:
+        err_out = b""
+        try:
+            err_out = await asyncio.wait_for(proc.stderr.read(1024), timeout=1.0)
+        except Exception:
+            pass
+        return web.json_response({"ok": False, "error": f"{e}. stderr: {err_out.decode('utf-8', 'replace')}"})
+    finally:
+        try:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
 # ───────────────────────── API для агента (Telegram и любые скрипты) ─────────────────────────
 
 KEYS = {
@@ -1400,6 +1721,11 @@ def main():
         web.put("/api/agy/settings", api_agy_put),
         web.put("/api/agy/flags", api_agy_flags),
         web.post("/api/agy/restart", api_agy_restart),
+        web.get("/api/mcp", api_mcp_get),
+        web.post("/api/mcp/save", api_mcp_save),
+        web.post("/api/mcp/toggle", api_mcp_toggle),
+        web.delete("/api/mcp", api_mcp_delete),
+        web.post("/api/mcp/test", api_mcp_test),
         web.post("/api/agent/send", api_agent_send),
         web.post("/api/agent/key", api_agent_key),
         web.get("/api/agent/screen", api_agent_screen),

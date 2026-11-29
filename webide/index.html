@@ -228,6 +228,34 @@
   .lang-tools { display:flex; flex-direction:column; gap:6px; margin:8px 0 4px; padding-top:10px; border-top:1px solid var(--line); }
   .lang-tools button { text-align:left; }
 
+  /* MCP модалка */
+  .mcp-tabs { display:flex; gap:8px; border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:12px; }
+  .mcp-tab { background:#38383d; border:1px solid #484848; color:var(--fg); padding:6px 14px; border-radius:4px; cursor:pointer; font-size:12px; font-weight:500; }
+  .mcp-tab:hover { background:#45454a; }
+  .mcp-tab.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .mcp-server-card { background:#252528; border:1px solid #3c3c40; border-radius:6px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+  .mcp-server-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+  .mcp-server-title { display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; }
+  .mcp-badge { font-size:11px; padding:2px 6px; border-radius:3px; font-weight:500; }
+  .mcp-badge.on { background:#1f4a2e; color:#7ee787; border:1px solid #238636; }
+  .mcp-badge.off { background:#3c3c3c; color:#888; border:1px solid #555; }
+  .mcp-badge.scope { background:#1e3a5f; color:#79c0ff; border:1px solid #388bfd44; }
+  .mcp-badge.proto { background:#3b2d54; color:#d2a8ff; border:1px solid #8957e544; }
+  .mcp-server-details { font-family:ui-monospace, monospace; font-size:11px; color:#bbb; background:#1e1e1e; padding:6px 8px; border-radius:4px; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
+  .mcp-server-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .mcp-tools-box { background:#1b232c; border:1px solid #2d455d; border-radius:4px; padding:8px 10px; margin-top:4px; font-size:12px; }
+  .mcp-tool-item { margin-bottom:6px; padding-bottom:6px; border-bottom:1px solid #283747; }
+  .mcp-tool-item:last-child { margin-bottom:0; padding-bottom:0; border-bottom:none; }
+  .mcp-tool-name { font-weight:600; color:#58a6ff; font-family:ui-monospace, monospace; }
+  .mcp-tool-desc { color:#8b949e; font-size:11px; margin-top:2px; }
+  .mcp-presets-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-top:8px; }
+  .mcp-preset-card { background:#252528; border:1px solid #3c3c40; border-radius:6px; padding:10px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; cursor:pointer; transition:border-color .15s; }
+  .mcp-preset-card:hover { border-color:var(--accent); background:#2b2b30; }
+  .mcp-preset-name { font-weight:600; font-size:13px; display:flex; align-items:center; gap:6px; }
+  .mcp-preset-desc { font-size:11px; color:var(--dim); line-height:1.3; }
+  .mcp-preset-pkg { font-family:ui-monospace, monospace; font-size:10px; color:#9cdcfe; background:#1e1e1e; padding:2px 5px; border-radius:3px; word-break:break-all; }
+  .mcp-env-row { display:flex; gap:6px; align-items:center; margin-bottom:4px; }
+
   /* ───────── мобильная адаптация (<= 768px) ───────── */
   #mobile-nav { display:none; }
   #term-keys { display:none; }
@@ -733,7 +761,7 @@
     </div>
     <div id="splitH" class="split"></div>
     <div id="termwrap">
-      <div id="term-bar"><span id="term-title">agy</span><div id="limits-wrap" class="limits-bar"></div><button id="btn-lang" title="Язык интерфейса / Interface Language">🌐 RU</button><button id="agy-set" data-i18n-title="term.settings_title" data-i18n="term.settings_btn" title="Настройки agy и флаги запуска проекта">⚙ Настройки агента</button><button id="restart" data-i18n="term.restart_btn">Перезапустить сессию</button></div>
+      <div id="term-bar"><span id="term-title">agy</span><div id="limits-wrap" class="limits-bar"></div><button id="btn-lang" title="Язык интерфейса / Interface Language">🌐 RU</button><button id="btn-mcp" data-i18n-title="term.mcp_title" data-i18n="term.mcp_btn" title="Серверы MCP (Model Context Protocol)">🔌 MCP</button><button id="agy-set" data-i18n-title="term.settings_title" data-i18n="term.settings_btn" title="Настройки agy и флаги запуска проекта">⚙ Настройки агента</button><button id="restart" data-i18n="term.restart_btn">Перезапустить сессию</button></div>
       <div id="term-keys">
         <button type="button" class="tkey" data-k="esc">Esc</button>
         <button type="button" class="tkey" data-k="tab">Tab</button>
@@ -2298,6 +2326,570 @@ async function agentSettings() {
   document.body.append(ov);
 }
 $('#agy-set').onclick = agentSettings;
+
+/* ───────── MCP (Model Context Protocol) ───────── */
+const MCP_PRESETS = [
+  {
+    id: 'memory',
+    name: '🧠 Memory',
+    desc: 'Граф знаний и память агента между сессиями диалога',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-memory'],
+    env: {}
+  },
+  {
+    id: 'fetch',
+    name: '🌐 Fetch',
+    desc: 'Скачивание и извлечение содержимого веб-страниц',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-fetch'],
+    env: {}
+  },
+  {
+    id: 'filesystem',
+    name: '🗄️ Filesystem',
+    desc: 'Доступ к директориям файловой системы',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '/workspace'],
+    env: {}
+  },
+  {
+    id: 'sqlite',
+    name: '📦 SQLite',
+    desc: 'Чтение и выполнение запросов к локальной базе данных SQLite',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-sqlite', '/workspace/db.sqlite'],
+    env: {}
+  },
+  {
+    id: 'github',
+    name: '🐙 GitHub',
+    desc: 'Работа с issues, PR и репозиториями через GitHub API',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-github'],
+    env: { 'GITHUB_PERSONAL_ACCESS_TOKEN': '' }
+  },
+  {
+    id: 'postgres',
+    name: '🐘 PostgreSQL',
+    desc: 'Подключение к базе данных PostgreSQL для инспекции и запросов',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://user:pass@localhost:5432/db'],
+    env: {}
+  },
+  {
+    id: 'brave-search',
+    name: '🔍 Brave Search',
+    desc: 'Полнотекстовый веб-поиск через Brave Search API',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-brave-search'],
+    env: { 'BRAVE_API_KEY': '' }
+  },
+  {
+    id: 'puppeteer',
+    name: '🎭 Puppeteer',
+    desc: 'Автоматизация браузера, рендеринг страниц и скриншоты',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-puppeteer'],
+    env: {}
+  }
+];
+
+async function mcpSettings() {
+  const r = await fetch(api('/api/mcp', { project: S.project }));
+  if (!r.ok) return toast(await errText(r));
+  let data = await r.json();
+
+  const ov = h('div'); ov.id = 'modal';
+  const box = h('div', 'dlg wide');
+  box.append(h('h3', '', t('mcp.title') || 'MCP'));
+
+  if (data.env && !data.env.has_node) {
+    const w = h('div', 'hint', '⚠ ' + (t('mcp.env_warn_node') || 'Node.js (npx) не установлен в контейнере. Серверы на Node могут не запуститься.'));
+    w.style.color = '#f48771';
+    w.style.margin = '4px 0 8px';
+    box.append(w);
+  }
+
+  const tabsWrap = h('div', 'mcp-tabs');
+  const btnTabServers = h('button', 'mcp-tab active', t('mcp.tab_servers') || 'Серверы');
+  const btnTabAdd = h('button', 'mcp-tab', t('mcp.tab_add') || '＋ Добавить сервер');
+  const btnTabPresets = h('button', 'mcp-tab', t('mcp.tab_presets') || '⚡ Каталог пресетов');
+  btnTabServers.type = btnTabAdd.type = btnTabPresets.type = 'button';
+  tabsWrap.append(btnTabServers, btnTabAdd, btnTabPresets);
+  box.append(tabsWrap);
+
+  const viewContainer = h('div', 'mcp-view-container');
+  box.append(viewContainer);
+
+  let currentTab = 'servers';
+  let editingServer = null;
+
+  function switchTab(tab, editData = null) {
+    currentTab = tab;
+    editingServer = editData;
+    btnTabServers.classList.toggle('active', tab === 'servers');
+    btnTabAdd.classList.toggle('active', tab === 'add');
+    btnTabPresets.classList.toggle('active', tab === 'presets');
+    btnTabAdd.textContent = editData ? (t('mcp.form_title_edit', { id: editData.id }) || `Редактировать: ${editData.id}`) : (t('mcp.tab_add') || '＋ Добавить сервер');
+    renderView();
+  }
+
+  btnTabServers.onclick = () => switchTab('servers');
+  btnTabAdd.onclick = () => switchTab('add', null);
+  btnTabPresets.onclick = () => switchTab('presets');
+
+  async function reloadData() {
+    const res = await fetch(api('/api/mcp', { project: S.project }));
+    if (res.ok) data = await res.json();
+    renderView();
+  }
+
+  const bRow = h('div', 'btns');
+  const btnClose = h('button', '', t('common.close') || 'Закрыть');
+  const btnRestart = h('button', 'primary', t('mcp.btn_save_restart') || 'Перезапустить агента (-c)');
+  btnClose.type = btnRestart.type = 'button';
+  bRow.append(btnClose, btnRestart);
+  box.append(bRow);
+
+  const close = () => ov.remove();
+  btnClose.onclick = close;
+  ov.onmousedown = e => { if (e.target === ov) close(); };
+  box.onkeydown = e => { if (e.key === 'Escape') close(); };
+  btnRestart.onclick = async () => {
+    close();
+    await restartAgent(true);
+    toast(t('settings.saved_restarted'), 'ok');
+  };
+
+  function renderView() {
+    viewContainer.textContent = '';
+    if (currentTab === 'servers') renderServersView();
+    else if (currentTab === 'add') renderFormView();
+    else if (currentTab === 'presets') renderPresetsView();
+  }
+
+  function renderServersView() {
+    const gServ = data.global?.servers || {}, gDis = data.global?.disabled || {};
+    const pServ = data.project?.servers || {}, pDis = data.project?.disabled || {};
+    const totalCount = Object.keys(gServ).length + Object.keys(gDis).length + Object.keys(pServ).length + Object.keys(pDis).length;
+
+    if (totalCount === 0) {
+      const emp = h('div', 'mcp-server-card');
+      emp.style.textAlign = 'center'; emp.style.padding = '24px 16px';
+      emp.append(h('h4', '', t('mcp.empty_title') || 'MCP-серверы пока не настроены'));
+      emp.append(h('p', 'hint', t('mcp.empty_hint') || 'MCP позволяет агенту использовать внешние инструменты (БД, веб, память и др.).'));
+      const bp = h('button', 'primary', t('mcp.tab_presets') || '⚡ Выбрать из каталога пресетов');
+      bp.type = 'button'; bp.style.marginTop = '10px';
+      bp.onclick = () => switchTab('presets');
+      emp.append(bp);
+      viewContainer.append(emp);
+      return;
+    }
+
+    renderServerGroup(t('mcp.global_section') || 'Глобальные серверы', data.global?.path, 'global', gServ, gDis);
+
+    if (data.project) {
+      renderServerGroup(t('mcp.project_section', { name: data.project.name }) || `Серверы проекта: ${data.project.name}`, data.project?.path, 'project', pServ, pDis);
+    }
+  }
+
+  function renderServerGroup(title, path, scope, activeMap, disabledMap) {
+    const wrap = h('div'); wrap.style.marginBottom = '14px';
+    const hd = h('h4', '', title);
+    if (path) hd.title = path;
+    wrap.append(hd);
+
+    const keys = Array.from(new Set([...Object.keys(activeMap), ...Object.keys(disabledMap)])).sort();
+    if (keys.length === 0) {
+      const noS = h('p', 'hint', 'Нет настроенных серверов в этой секции');
+      noS.style.fontSize = '12px'; wrap.append(noS);
+      viewContainer.append(wrap);
+      return;
+    }
+
+    for (const id of keys) {
+      const isEnabled = id in activeMap;
+      const cfg = isEnabled ? activeMap[id] : disabledMap[id];
+      const isHttp = !!cfg.url;
+
+      const card = h('div', 'mcp-server-card');
+      const header = h('div', 'mcp-server-header');
+
+      const titleWrap = h('div', 'mcp-server-title');
+      titleWrap.append(h('span', '', id));
+
+      const bStatus = h('span', 'mcp-badge ' + (isEnabled ? 'on' : 'off'), isEnabled ? (t('mcp.badge_on') || 'Включен') : (t('mcp.badge_off') || 'Выключен'));
+      const bProto = h('span', 'mcp-badge proto', isHttp ? 'http' : 'stdio');
+      const bScope = h('span', 'mcp-badge scope', scope === 'global' ? 'Global' : 'Project');
+      titleWrap.append(bStatus, bProto, bScope);
+      header.append(titleWrap);
+
+      const actions = h('div', 'mcp-server-actions');
+
+      const btnTest = h('button', '', t('mcp.btn_test') || '🔍 Проверить');
+      btnTest.type = 'button';
+      const toolsBox = h('div', 'mcp-tools-box');
+      toolsBox.style.display = 'none';
+
+      btnTest.onclick = async () => {
+        btnTest.disabled = true;
+        btnTest.textContent = t('mcp.btn_testing') || '⏳ Проверка…';
+        try {
+          const tr = await post('/api/mcp/test', {
+            transport: isHttp ? 'http' : 'stdio',
+            config: cfg
+          });
+          const res = await tr.json();
+          toolsBox.style.display = 'block';
+          toolsBox.textContent = '';
+          if (res.ok) {
+            const okMsg = h('div', '', (t('mcp.test_ok') || '✓ Сервер ответил') + (res.serverInfo?.name ? ` [${res.serverInfo.name} ${res.serverInfo.version || ''}]` : ''));
+            okMsg.style.color = '#7ee787'; okMsg.style.fontWeight = 'bold';
+            toolsBox.append(okMsg);
+
+            if (res.tools && res.tools.length > 0) {
+              toolsBox.append(h('div', 'hint', t('mcp.tools_found', { count: res.tools.length }) || `Доступные инструменты (${res.tools.length}):`));
+              for (const tl of res.tools) {
+                const ti = h('div', 'mcp-tool-item');
+                ti.append(h('div', 'mcp-tool-name', tl.name));
+                if (tl.description) ti.append(h('div', 'mcp-tool-desc', tl.description));
+                toolsBox.append(ti);
+              }
+            } else {
+              toolsBox.append(h('div', 'hint', t('mcp.tools_empty') || 'Сервер подключен, инструменты не объявлены'));
+            }
+          } else {
+            const errMsg = h('div', '', t('mcp.test_err', { err: res.error }) || `⚠ Ошибка: ${res.error}`);
+            errMsg.style.color = '#f48771';
+            toolsBox.append(errMsg);
+          }
+        } catch (e) {
+          toolsBox.style.display = 'block';
+          toolsBox.textContent = '⚠ Ошибка: ' + e.message;
+          toolsBox.style.color = '#f48771';
+        } finally {
+          btnTest.disabled = false;
+          btnTest.textContent = t('mcp.btn_test') || '🔍 Проверить';
+        }
+      };
+
+      const btnToggle = h('button', '', isEnabled ? (t('mcp.btn_disable') || 'Выключить') : (t('mcp.btn_enable') || 'Включить'));
+      btnToggle.type = 'button';
+      btnToggle.onclick = async () => {
+        btnToggle.disabled = true;
+        const res = await post('/api/mcp/toggle', { scope, project: S.project, id });
+        if (res.ok) {
+          toast(t('mcp.toggled') || 'Статус изменен', 'ok');
+          await reloadData();
+        } else {
+          toast(await errText(res));
+          btnToggle.disabled = false;
+        }
+      };
+
+      const btnEdit = h('button', '', t('mcp.btn_edit') || '✏️ Изменить');
+      btnEdit.type = 'button';
+      btnEdit.onclick = () => {
+        switchTab('add', { scope, id, config: cfg, enabled: isEnabled, isEdit: true });
+      };
+
+      const btnDel = h('button', '', t('mcp.btn_del') || '🗑 Удалить');
+      btnDel.type = 'button';
+      btnDel.onclick = async () => {
+        if (!confirm(t('mcp.confirm_del', { id }) || `Удалить сервер «${id}»?`)) return;
+        const res = await fetch('/api/mcp', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope, project: S.project, id })
+        });
+        if (res.ok) {
+          toast(t('mcp.deleted') || 'Сервер удален', 'ok');
+          await reloadData();
+        } else {
+          toast(await errText(res));
+        }
+      };
+
+      actions.append(btnTest, btnToggle, btnEdit, btnDel);
+      header.append(actions);
+      card.append(header);
+
+      const details = h('div', 'mcp-server-details');
+      if (isHttp) {
+        details.textContent = `url: ${cfg.url}`;
+      } else {
+        const cmdStr = `${cfg.command || ''} ${(cfg.args || []).join(' ')}`.trim();
+        const envKeys = cfg.env ? Object.keys(cfg.env) : [];
+        const envStr = envKeys.length > 0 ? ` [env: ${envKeys.join(', ')}]` : '';
+        details.textContent = cmdStr + envStr;
+      }
+      card.append(details);
+      card.append(toolsBox);
+      wrap.append(card);
+    }
+    viewContainer.append(wrap);
+  }
+
+  function renderFormView() {
+    const edit = editingServer || {};
+    const cfg = edit.config || {};
+    const isEdit = !!edit.isEdit;
+
+    const form = h('form', '');
+    form.style.display = 'flex'; form.style.flexDirection = 'column'; form.style.gap = '10px';
+
+    form.append(h('h4', '', isEdit ? (t('mcp.form_title_edit', { id: edit.id }) || `Редактирование: ${edit.id}`) : (t('mcp.form_title_new') || 'Добавить MCP сервер')));
+
+    const fg = h('div', 'fgrid');
+
+    const scopeSel = h('select');
+    const optG = h('option', '', t('mcp.scope_global') || 'Глобально (все проекты)'); optG.value = 'global';
+    scopeSel.append(optG);
+    if (S.project) {
+      const pName = (S.projects.find(p => p.id === S.project) || {}).name || S.project;
+      const optP = h('option', '', (t('mcp.scope_project') || 'Только для этого проекта') + ` (${pName})`); optP.value = 'project';
+      scopeSel.append(optP);
+    }
+    scopeSel.value = edit.scope || 'global';
+    const lScope = h('label', 'fld', h('span', '', t('mcp.scope_label') || 'Область действия'));
+    lScope.append(scopeSel);
+    fg.append(lScope);
+
+    const inpId = h('input'); inpId.type = 'text'; inpId.value = edit.id || '';
+    inpId.placeholder = t('mcp.id_ph') || 'например: sqlite, memory';
+    const lId = h('label', 'fld', h('span', '', t('mcp.id_label') || 'Идентификатор (ID)'));
+    lId.append(inpId);
+    fg.append(lId);
+
+    const transSel = h('select');
+    const optStdio = h('option', '', t('mcp.transport_stdio') || 'Stdio (локальная команда)'); optStdio.value = 'stdio';
+    const optHttp = h('option', '', t('mcp.transport_http') || 'Streamable HTTP (удаленный сервис)'); optHttp.value = 'http';
+    transSel.append(optStdio, optHttp);
+    transSel.value = (edit.transport === 'http' || cfg.url) ? 'http' : 'stdio';
+    const lTrans = h('label', 'fld full', h('span', '', t('mcp.transport_label') || 'Тип транспорта'));
+    lTrans.append(transSel);
+    fg.append(lTrans);
+
+    const wrapStdio = h('div', 'full'); wrapStdio.style.display = transSel.value === 'stdio' ? 'grid' : 'none';
+    wrapStdio.className = 'fgrid full';
+
+    const inpCmd = h('input'); inpCmd.type = 'text'; inpCmd.value = cfg.command || 'npx';
+    inpCmd.placeholder = t('mcp.cmd_ph') || 'npx, python3, uvx';
+    const lCmd = h('label', 'fld', h('span', '', t('mcp.cmd_label') || 'Команда запуска (command)'));
+    lCmd.append(inpCmd);
+    wrapStdio.append(lCmd);
+
+    const inpArgs = h('input'); inpArgs.type = 'text';
+    inpArgs.value = Array.isArray(cfg.args) ? cfg.args.join(' ') : (cfg.args || '');
+    inpArgs.placeholder = t('mcp.args_ph') || '-y @modelcontextprotocol/server-...';
+    const lArgs = h('label', 'fld', h('span', '', t('mcp.args_label') || 'Аргументы (args)'));
+    lArgs.append(inpArgs);
+    wrapStdio.append(lArgs);
+
+    const wrapEnv = h('div', 'fld full');
+    wrapEnv.append(h('span', '', t('mcp.env_label') || 'Переменные окружения (env)'));
+    const envRows = h('div');
+    const envEntries = Object.entries(cfg.env || {});
+
+    function addEnvRow(k = '', v = '') {
+      const r = h('div', 'mcp-env-row');
+      const ik = h('input'); ik.type = 'text'; ik.value = k; ik.placeholder = t('mcp.env_key_ph') || 'КЛЮЧ'; ik.style.width = '40%';
+      const iv = h('input'); iv.type = 'text'; iv.value = v; iv.placeholder = t('mcp.env_val_ph') || 'Значение'; iv.style.width = '55%';
+      const btnDelRow = h('button', '', '✕'); btnDelRow.type = 'button'; btnDelRow.style.padding = '2px 8px';
+      btnDelRow.onclick = () => r.remove();
+      r.append(ik, iv, btnDelRow);
+      envRows.append(r);
+    }
+    for (const [k, v] of envEntries) addEnvRow(k, v);
+    wrapEnv.append(envRows);
+
+    const btnAddEnv = h('button', '', t('mcp.btn_add_env') || '＋ Добавить переменную');
+    btnAddEnv.type = 'button'; btnAddEnv.style.alignSelf = 'flex-start'; btnAddEnv.style.marginTop = '4px';
+    btnAddEnv.onclick = () => addEnvRow();
+    wrapEnv.append(btnAddEnv);
+    wrapStdio.append(wrapEnv);
+
+    const wrapHttp = h('div', 'fld full'); wrapHttp.style.display = transSel.value === 'http' ? 'flex' : 'none';
+    const inpUrl = h('input'); inpUrl.type = 'text'; inpUrl.value = cfg.url || '';
+    inpUrl.placeholder = t('mcp.url_ph') || 'https://mcp.example.com/mcp';
+    const lUrl = h('label', 'fld full', h('span', '', t('mcp.url_label') || 'URL эндпоинта (url)'));
+    lUrl.append(inpUrl);
+    wrapHttp.append(lUrl);
+
+    transSel.onchange = () => {
+      const isH = transSel.value === 'http';
+      wrapStdio.style.display = isH ? 'none' : 'grid';
+      wrapHttp.style.display = isH ? 'flex' : 'none';
+    };
+
+    fg.append(wrapStdio);
+    fg.append(wrapHttp);
+    form.append(fg);
+
+    const formToolsBox = h('div', 'mcp-tools-box');
+    formToolsBox.style.display = 'none';
+    form.append(formToolsBox);
+
+    const fBtns = h('div', '');
+    fBtns.style.display = 'flex'; fBtns.style.gap = '8px'; fBtns.style.marginTop = '8px';
+
+    const btnFormTest = h('button', '', t('mcp.btn_test') || '🔍 Проверить подключение');
+    btnFormTest.type = 'button';
+    btnFormTest.onclick = async () => {
+      btnFormTest.disabled = true;
+      btnFormTest.textContent = t('mcp.btn_testing') || '⏳ Проверка…';
+      const isH = transSel.value === 'http';
+      const envObj = {};
+      for (const row of envRows.children) {
+        const [ik, iv] = row.querySelectorAll('input');
+        if (ik?.value?.trim()) envObj[ik.value.trim()] = iv?.value || '';
+      }
+      try {
+        const payload = isH ? { transport: 'http', url: inpUrl.value.trim() } : {
+          transport: 'stdio',
+          command: inpCmd.value.trim(),
+          args: inpArgs.value.trim(),
+          env: envObj
+        };
+        const tr = await post('/api/mcp/test', payload);
+        const res = await tr.json();
+        formToolsBox.style.display = 'block';
+        formToolsBox.textContent = '';
+        if (res.ok) {
+          const okMsg = h('div', '', (t('mcp.test_ok') || '✓ Сервер ответил') + (res.serverInfo?.name ? ` [${res.serverInfo.name} ${res.serverInfo.version || ''}]` : ''));
+          okMsg.style.color = '#7ee787'; okMsg.style.fontWeight = 'bold';
+          formToolsBox.append(okMsg);
+          if (res.tools && res.tools.length > 0) {
+            formToolsBox.append(h('div', 'hint', t('mcp.tools_found', { count: res.tools.length }) || `Доступные инструменты (${res.tools.length}):`));
+            for (const tl of res.tools) {
+              const ti = h('div', 'mcp-tool-item');
+              ti.append(h('div', 'mcp-tool-name', tl.name));
+              if (tl.description) ti.append(h('div', 'mcp-tool-desc', tl.description));
+              formToolsBox.append(ti);
+            }
+          }
+        } else {
+          const errMsg = h('div', '', t('mcp.test_err', { err: res.error }) || `⚠ Ошибка: ${res.error}`);
+          errMsg.style.color = '#f48771';
+          formToolsBox.append(errMsg);
+        }
+      } catch (e) {
+        formToolsBox.style.display = 'block';
+        formToolsBox.textContent = '⚠ Ошибка: ' + e.message;
+        formToolsBox.style.color = '#f48771';
+      } finally {
+        btnFormTest.disabled = false;
+        btnFormTest.textContent = t('mcp.btn_test') || '🔍 Проверить подключение';
+      }
+    };
+
+    const btnFormSave = h('button', 'primary', t('mcp.btn_save') || 'Сохранить');
+    btnFormSave.type = 'button';
+    btnFormSave.onclick = async () => {
+      const serverId = inpId.value.trim();
+      if (!serverId) return toast('Укажите ID сервера');
+
+      const isH = transSel.value === 'http';
+      const config = {};
+      if (isH) {
+        config.url = inpUrl.value.trim();
+      } else {
+        config.command = inpCmd.value.trim();
+        config.args = inpArgs.value.trim();
+        const envObj = {};
+        for (const row of envRows.children) {
+          const [ik, iv] = row.querySelectorAll('input');
+          if (ik?.value?.trim()) envObj[ik.value.trim()] = iv?.value || '';
+        }
+        if (Object.keys(envObj).length > 0) config.env = envObj;
+      }
+
+      btnFormSave.disabled = true;
+      try {
+        const res = await post('/api/mcp/save', {
+          scope: scopeSel.value,
+          project: S.project,
+          id: serverId,
+          oldId: isEdit ? edit.id : undefined,
+          enabled: edit.enabled !== false,
+          transport: isH ? 'http' : 'stdio',
+          config
+        });
+        if (res.ok) {
+          toast(t('mcp.saved') || 'MCP сервер сохранен', 'ok');
+          await reloadData();
+          switchTab('servers');
+        } else {
+          toast(await errText(res));
+        }
+      } finally {
+        btnFormSave.disabled = false;
+      }
+    };
+
+    const btnFormCancel = h('button', '', t('common.cancel') || 'Отмена');
+    btnFormCancel.type = 'button';
+    btnFormCancel.onclick = () => switchTab('servers');
+
+    fBtns.append(btnFormTest, btnFormSave, btnFormCancel);
+    form.append(fBtns);
+    viewContainer.append(form);
+  }
+
+  function renderPresetsView() {
+    viewContainer.append(h('h4', '', t('mcp.tab_presets') || '⚡ Каталог пресетов'));
+    viewContainer.append(h('p', 'hint', 'Выберите готовый инструмент для добавления в один клик:'));
+
+    const grid = h('div', 'mcp-presets-grid');
+    for (const pr of MCP_PRESETS) {
+      const card = h('div', 'mcp-preset-card');
+      const top = h('div');
+      top.append(h('div', 'mcp-preset-name', pr.name));
+      top.append(h('div', 'mcp-preset-desc', pr.desc));
+      card.append(top);
+
+      const bot = h('div');
+      bot.append(h('div', 'mcp-preset-pkg', `${pr.command} ${(pr.args || []).join(' ')}`));
+
+      const btnUse = h('button', 'primary', t('mcp.btn_use_preset') || 'Использовать пресет');
+      btnUse.type = 'button'; btnUse.style.marginTop = '6px'; btnUse.style.width = '100%';
+      btnUse.onclick = (e) => {
+        e.stopPropagation();
+        switchTab('add', {
+          scope: 'global',
+          id: pr.id,
+          transport: pr.transport,
+          config: {
+            command: pr.command,
+            args: pr.args,
+            env: { ...pr.env }
+          },
+          enabled: true,
+          isEdit: false
+        });
+      };
+      bot.append(btnUse);
+      card.append(bot);
+
+      card.onclick = () => btnUse.click();
+      grid.append(card);
+    }
+    viewContainer.append(grid);
+  }
+
+  renderView();
+  document.body.append(ov);
+}
+$('#btn-mcp').onclick = mcpSettings;
 
 /* ───────── лимиты ───────── */
 let limitsLoading = false;
