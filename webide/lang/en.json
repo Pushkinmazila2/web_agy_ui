@@ -343,6 +343,7 @@
     "test_ok": "✓ Server responded successfully",
     "test_err": "⚠ Error: {err}",
     "env_warn_node": "Node.js (npx) is not installed in container. Node-based servers may fail to start.",
+    "env_warn_uv": "uv / uvx is not installed in container. Python-based (uvx) servers may fail to start.",
     "form_title_new": "Add MCP Server",
     "form_title_edit": "Edit: {id}",
     "scope_label": "Scope",

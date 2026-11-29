@@ -2,6 +2,7 @@
 # Идемпотентная подготовка контейнера, затем запуск webide.
 # Всё сетевое идёт через socks5h-прокси (PROXY_URL).
 export DEBIAN_FRONTEND=noninteractive
+export PATH="/root/.local/bin:$PATH"
 PROXY="${PROXY_URL:-socks5h://vless-client:1080}"
 AGY_URL="${AGY_DWNL_URL:-}"
 log() { echo "[entrypoint] $*"; }
@@ -14,13 +15,23 @@ echo "https-proxy=\"$PROXY\"" >> /root/.npmrc
 
 # ── пакеты (пропускается, если всё уже стоит) ──
 need=0
-for c in python3 git curl nc ssh tar node npm; do command -v "$c" >/dev/null 2>&1 || need=1; done
+for c in python3 git curl nc ssh tar node npm uv; do command -v "$c" >/dev/null 2>&1 || need=1; done
 python3 -c 'import aiohttp, pyte, aiohttp_socks' 2>/dev/null || need=1
 if [ "$need" = 1 ]; then
   log "устанавливаю пакеты через прокси…"
   if ! (apt-get update && apt-get install -yq --no-install-recommends \
         python3 python3-aiohttp python3-pyte python3-aiohttp-socks git curl ca-certificates tar netcat-openbsd openssh-client less procps nano nodejs npm); then
     log "ОШИБКА: не удалось установить пакеты (проверьте прокси $PROXY)"
+  fi
+fi
+
+# ── uv и uvx для запуска Python MCP-серверов ──
+if ! command -v uv >/dev/null 2>&1 || ! command -v uvx >/dev/null 2>&1; then
+  log "устанавливаю uv…"
+  mkdir -p /root/.local/bin
+  if ! (curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="/root/.local/bin" sh); then
+    apt-get install -yq --no-install-recommends python3-pip >/dev/null 2>&1 || true
+    pip3 install --break-system-packages -q uv 2>&1 | tail -2 || log "ОШИБКА: не удалось установить uv"
   fi
 fi
 

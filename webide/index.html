@@ -2418,6 +2418,12 @@ async function mcpSettings() {
     w.style.margin = '4px 0 8px';
     box.append(w);
   }
+  if (data.env && !data.env.has_uv) {
+    const w = h('div', 'hint', '⚠ ' + (t('mcp.env_warn_uv') || 'uv / uvx не установлен в контейнере. Серверы на Python (uvx) могут не запуститься.'));
+    w.style.color = '#f48771';
+    w.style.margin = '4px 0 8px';
+    box.append(w);
+  }
 
   const tabsWrap = h('div', 'mcp-tabs');
   const btnTabServers = h('button', 'mcp-tab active', t('mcp.tab_servers') || 'Серверы');
