@@ -1188,8 +1188,10 @@ async def api_mcp_test(request):
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=4 * 1024 * 1024,
             env=env
         )
+
     except FileNotFoundError:
         return web.json_response({"ok": False, "error": f"Команда не найдена: {cmd}. Убедитесь, что пакет установлен."})
     except Exception as e:
