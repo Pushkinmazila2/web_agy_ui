@@ -2459,6 +2459,7 @@ async function mcpSettings() {
   btnClose.type = btnRestart.type = 'button';
   bRow.append(btnClose, btnRestart);
   box.append(bRow);
+  ov.append(box);
 
   const close = () => ov.remove();
   btnClose.onclick = close;
@@ -2518,7 +2519,7 @@ async function mcpSettings() {
 
     for (const id of keys) {
       const isEnabled = id in activeMap;
-      const cfg = isEnabled ? activeMap[id] : disabledMap[id];
+      const cfg = (isEnabled ? activeMap[id] : disabledMap[id]) || {};
       const isHttp = !!cfg.url;
 
       const card = h('div', 'mcp-server-card');
@@ -2627,7 +2628,8 @@ async function mcpSettings() {
       if (isHttp) {
         details.textContent = `url: ${cfg.url}`;
       } else {
-        const cmdStr = `${cfg.command || ''} ${(cfg.args || []).join(' ')}`.trim();
+        const argsStr = Array.isArray(cfg.args) ? cfg.args.join(' ') : (cfg.args || '');
+        const cmdStr = `${cfg.command || ''} ${argsStr}`.trim();
         const envKeys = cfg.env ? Object.keys(cfg.env) : [];
         const envStr = envKeys.length > 0 ? ` [env: ${envKeys.join(', ')}]` : '';
         details.textContent = cmdStr + envStr;
