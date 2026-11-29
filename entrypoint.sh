@@ -42,8 +42,11 @@ if ! python3 -c 'import aiohttp, pyte, aiohttp_socks' 2>/dev/null; then
   pip3 install --break-system-packages -q aiohttp pyte aiohttp-socks 2>&1 | tail -2
 fi
 
-# ── agy ──
-mkdir -p /root/.local/bin /root/.antigravity
+# ── agy и конфиги ──
+mkdir -p /root/.local/bin /root/.antigravity /root/.gemini/config
+if [ ! -s /root/.gemini/config/mcp_config.json ]; then
+  echo '{"mcpServers": {}}' > /root/.gemini/config/mcp_config.json
+fi
 if [ ! -x /root/.local/bin/agy ]; then
   if [ -z "$AGY_URL" ]; then
     log "AGY_DWNL_URL не задан, agy не установлен"

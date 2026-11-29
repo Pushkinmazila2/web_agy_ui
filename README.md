@@ -99,6 +99,7 @@ docker compose logs -f        # первый старт: apt, agy и Monaco ка
     - 🐘 **PostgreSQL** (`@modelcontextprotocol/server-postgres`) — подключение к PostgreSQL
     - 🔍 **Brave Search** (`@modelcontextprotocol/server-brave-search`) — веб-поиск
     - 🎭 **Puppeteer** (`@modelcontextprotocol/server-puppeteer`) — автоматизация браузера
+    - 📊 **Grafana** (`mcp-grafana` via `uvx`) — метрики PromQL, логи Loki, дашборды и алерты
 - **Где сохраняются**:
   - Глобально: `~/.gemini/config/mcp_config.json` (доступны во всех проектах).
   - Для проекта: `projects/<id>/.agents/mcp_config.json`.

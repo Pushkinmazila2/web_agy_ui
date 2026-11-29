@@ -2400,6 +2400,15 @@ const MCP_PRESETS = [
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-puppeteer'],
     env: {}
+  },
+  {
+    id: 'grafana',
+    name: '📊 Grafana',
+    desc: 'Запросы к метрикам (PromQL, Loki), поиск дашбордов и управление алертами',
+    transport: 'stdio',
+    command: 'uvx',
+    args: ['mcp-grafana'],
+    env: { 'GRAFANA_URL': 'http://localhost:3000', 'GRAFANA_SERVICE_ACCOUNT_TOKEN': '' }
   }
 ];
 

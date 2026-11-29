@@ -949,7 +949,10 @@ def read_mcp_file(path: Path):
     if not path.is_file():
         return {}, {}, False, None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return {}, {}, True, None
+        data = json.loads(raw)
     except Exception as e:
         return {}, {}, True, str(e)
     if not isinstance(data, dict):
