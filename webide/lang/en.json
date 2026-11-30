@@ -136,7 +136,17 @@
     "settings_title": "agy settings and project launch flags",
     "restart_btn": "Restart session",
     "restart_confirm": "Kill current session and restart?",
-    "process_ended": "[process terminated — press any key to restart]"
+    "process_ended": "[process terminated — press any key to restart]",
+    "notif_btn": "🔔",
+    "notif_on": "Browser notifications enabled",
+    "notif_off": "Browser notifications disabled",
+    "notif_denied": "Notifications blocked by browser settings. Please allow notifications for this site.",
+    "notif_title_on": "Browser notifications enabled (click to disable)",
+    "notif_title_off": "Enable browser notifications",
+    "notif_done_title": "✅ {name}: Task finished",
+    "notif_ask_title": "❓ {name}: Action required",
+    "notif_done_body": "Agent finished the turn",
+    "notif_ask_body": "Agent is waiting for confirmation or answer"
   },
   "settings": {
     "title": "Agent Settings",

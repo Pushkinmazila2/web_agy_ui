@@ -785,7 +785,7 @@
     </div>
     <div id="splitH" class="split"></div>
     <div id="termwrap">
-      <div id="term-bar"><span id="term-title">agy</span><div id="limits-wrap" class="limits-bar"></div><button id="btn-lang" title="Язык интерфейса / Interface Language">🌐 RU</button><button id="btn-mcp" data-i18n-title="term.mcp_title" data-i18n="term.mcp_btn" title="Серверы MCP (Model Context Protocol)">🔌 MCP</button><button id="agy-set" data-i18n-title="term.settings_title" data-i18n="term.settings_btn" title="Настройки agy и флаги запуска проекта">⚙ Настройки агента</button><button id="restart" data-i18n="term.restart_btn">Перезапустить сессию</button></div>
+      <div id="term-bar"><span id="term-title">agy</span><div id="limits-wrap" class="limits-bar"></div><button id="btn-lang" title="Язык интерфейса / Interface Language">🌐 RU</button><button id="btn-notif" title="Уведомления браузера">🔔</button><button id="btn-mcp" data-i18n-title="term.mcp_title" data-i18n="term.mcp_btn" title="Серверы MCP (Model Context Protocol)">🔌 MCP</button><button id="agy-set" data-i18n-title="term.settings_title" data-i18n="term.settings_btn" title="Настройки agy и флаги запуска проекта">⚙ Настройки агента</button><button id="restart" data-i18n="term.restart_btn">Перезапустить сессию</button></div>
       <div id="term-keys">
         <button type="button" class="tkey" data-k="esc">Esc</button>
         <button type="button" class="tkey" data-k="tab">Tab</button>
@@ -2206,6 +2206,153 @@ function scrollToBottom() {
   } catch (err) {}
 }
 term.onScroll(updateScrollBtn);
+
+/* ───────── Уведомления браузера ───────── */
+let notifEnabled = localStorage.getItem('agy_notifications') !== 'false';
+let agentWorking = false;
+let agentIdleTimer = null;
+let lastNotifTime = 0;
+
+function updateNotifBtn() {
+  const btn = $('#btn-notif');
+  if (!btn) return;
+  if (!('Notification' in window)) {
+    btn.style.display = 'none';
+    return;
+  }
+  const perm = Notification.permission;
+  if (perm === 'granted') {
+    if (notifEnabled) {
+      btn.textContent = '🔔';
+      btn.title = t('term.notif_title_on') || 'Уведомления браузера включены (нажмите, чтобы выключить)';
+      btn.style.color = '#7ee787';
+      btn.style.borderColor = '#238636';
+    } else {
+      btn.textContent = '🔕';
+      btn.title = t('term.notif_title_off') || 'Включить уведомления браузера';
+      btn.style.color = 'var(--dim)';
+      btn.style.borderColor = '';
+    }
+  } else if (perm === 'denied') {
+    btn.textContent = '🔕';
+    btn.title = t('term.notif_denied') || 'Уведомления заблокированы в настройках браузера';
+    btn.style.color = '#f48771';
+    btn.style.borderColor = '#da3633';
+  } else {
+    btn.textContent = '🔔';
+    btn.title = t('term.notif_title_off') || 'Включить уведомления браузера';
+    btn.style.color = 'var(--dim)';
+    btn.style.borderColor = '';
+  }
+}
+
+async function toggleNotifications() {
+  if (!('Notification' in window)) {
+    toast('Ваш браузер не поддерживает Notifications API');
+    return;
+  }
+  if (Notification.permission === 'default') {
+    const res = await Notification.requestPermission();
+    if (res === 'granted') {
+      notifEnabled = true;
+      localStorage.setItem('agy_notifications', 'true');
+      toast(t('term.notif_on') || 'Уведомления браузера включены', 'ok');
+    } else if (res === 'denied') {
+      toast(t('term.notif_denied') || 'Уведомления заблокированы в настройках браузера');
+    }
+  } else if (Notification.permission === 'granted') {
+    notifEnabled = !notifEnabled;
+    localStorage.setItem('agy_notifications', notifEnabled ? 'true' : 'false');
+    toast(notifEnabled ? (t('term.notif_on') || 'Уведомления браузера включены') : (t('term.notif_off') || 'Уведомления браузера выключены'), 'ok');
+  } else {
+    toast(t('term.notif_denied') || 'Уведомления заблокированы в настройках браузера');
+  }
+  updateNotifBtn();
+}
+
+function sendAgentNotification(title, body, tag = 'agy-alert') {
+  const now = Date.now();
+  if (now - lastNotifTime < 2500) return;
+  lastNotifTime = now;
+
+  if (window.Notification && Notification.permission === 'granted' && notifEnabled) {
+    try {
+      const n = new Notification(title, {
+        body: (body || '').slice(0, 200),
+        tag,
+        icon: '/favicon.ico'
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } catch (e) {}
+  }
+
+  if (!document.hidden) {
+    toast(`${title}: ${(body || '').slice(0, 100)}`, tag === 'agy-question' ? 'warn' : 'ok');
+  }
+}
+
+function checkAgentTurnState() {
+  if (!agentWorking) return;
+  agentWorking = false;
+
+  const buf = term?.buffer?.active;
+  if (!buf) return;
+  const lines = [];
+  const start = Math.max(0, buf.baseY + buf.cursorY - 20);
+  const end = buf.baseY + buf.cursorY;
+  for (let i = start; i <= end; i++) {
+    const l = buf.getLine(i);
+    if (l) {
+      const s = l.translateToString(true).trim();
+      if (s) lines.push(s);
+    }
+  }
+  if (!lines.length) return;
+
+  const fullText = lines.join('\n');
+  const contentLines = lines.filter(l =>
+    l !== '>' &&
+    !l.startsWith('esc to cancel') &&
+    !l.includes('auto · Gemini') &&
+    !/^[─━═\-_=]+$/.test(l)
+  );
+  const lastLine = contentLines.length > 0 ? contentLines[contentLines.length - 1] : '';
+
+  const isAsking =
+    /\b(?:allow|permit|approve|confirm|permission|proceed|разрешить|подтвердите)\b.*(?:\(y\/n\)|\[y\/n\]|\[y\/N\]|\[Y\/n\]|\?)/i.test(fullText) ||
+    /(?:\(y\/n\)|\[y\/n\]|\[y\/N\]|\[Y\/n\]|\(yes\/no\))\s*$/i.test(lastLine) ||
+    /^\s*\?\s+/m.test(fullText) ||
+    /(?:select|choose|enter|выберите)\s+(?:an?\s+)?(?:option|number|choice|selection|вариант)/i.test(fullText) ||
+    /\b(?:\[y\]es|\[n\]o)\b/i.test(fullText) ||
+    /\[\d+\/\d+\]/.test(lastLine) ||
+    /\[Enter to confirm\]/i.test(fullText);
+
+  const pObj = S.projects.find(p => p.id === S.project);
+  const projName = pObj?.name || S.project || 'agy';
+
+  if (isAsking) {
+    const title = t('term.notif_ask_title', { name: projName }) || `❓ ${projName}: Требуется подтверждение`;
+    sendAgentNotification(title, lastLine || t('term.notif_ask_body') || 'Агент ожидает подтверждения или ответа', 'agy-question');
+  } else {
+    const title = t('term.notif_done_title', { name: projName }) || `✅ ${projName}: Задача завершена`;
+    sendAgentNotification(title, lastLine || t('term.notif_done_body') || 'Агент закончил выполнение', 'agy-done');
+  }
+}
+
+function onTerminalOutputActivity() {
+  agentWorking = true;
+  clearTimeout(agentIdleTimer);
+  agentIdleTimer = setTimeout(checkAgentTurnState, 2800);
+}
+
+if ($('#btn-notif')) {
+  $('#btn-notif').onclick = toggleNotifications;
+  updateNotifBtn();
+}
+
 let ws = null, ended = false;
 function connect() {
   if (!S.project) return;
@@ -2217,14 +2364,27 @@ function connect() {
   sock.binaryType = 'arraybuffer';
   sock.onmessage = e => {
     if (typeof e.data === 'string') {
-      if (JSON.parse(e.data).type === 'exit') { ended = true; term.write('\r\n\x1b[33m' + t('term.process_ended') + '\x1b[0m\r\n'); }
-    } else { term.write(new Uint8Array(e.data)); kickDiskCheck(); }
+      if (JSON.parse(e.data).type === 'exit') {
+        ended = true;
+        term.write('\r\n\x1b[33m' + t('term.process_ended') + '\x1b[0m\r\n');
+        clearTimeout(agentIdleTimer);
+        agentWorking = false;
+      }
+    } else {
+      term.write(new Uint8Array(e.data));
+      kickDiskCheck();
+      onTerminalOutputActivity();
+    }
     updateScrollBtn();
   };
   sock.onclose = () => { if (sock === ws && !ended) setTimeout(() => sock === ws && connect(), 1500); };
 }
 term.onData(d => {
   if (ended) { ended = false; connect(); return; }
+  if (d === '\r' || d === '\n') {
+    agentWorking = true;
+    clearTimeout(agentIdleTimer);
+  }
   if (ws && ws.readyState === 1) ws.send(new TextEncoder().encode(d));
 });
 term.onResize(({ cols, rows }) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'resize', cols, rows })); });
@@ -3139,6 +3299,36 @@ async function fetchLimits(force = false) {
 const fmtPct = frac => (frac == null ? '—' : (Math.round(frac * 10000) / 100) + '%');
 const fmtUsedPct = frac => (frac == null ? '—' : (Math.round((1 - frac) * 10000) / 100) + '%');
 
+function formatResetDisplay(resetStr, win = '') {
+  if (!resetStr) return '—';
+  const str = String(resetStr).trim();
+  const isRu = (localStorage.getItem('lang') || 'ru') === 'ru';
+
+  const m = str.match(/(?:(\d+)\s*d[a-z]*\s*)?(?:(\d+)\s*h[a-z]*\s*)?(?:(\d+)\s*m[a-z]*)?/i);
+  if (m && (m[1] || m[2] || m[3])) {
+    const days = m[1] ? parseInt(m[1], 10) : 0;
+    const hours = m[2] ? parseInt(m[2], 10) : 0;
+    const mins = m[3] ? parseInt(m[3], 10) : 0;
+
+    if (days > 0) {
+      if (hours > 0) {
+        return isRu ? `через ${days} дн. ${hours} ч.` : `in ${days}d ${hours}h`;
+      }
+      return isRu ? `через ${days} дн.` : `in ${days}d`;
+    }
+    if (hours > 0) {
+      if (mins > 0) {
+        return isRu ? `через ${hours} ч. ${mins} мин.` : `in ${hours}h ${mins}m`;
+      }
+      return isRu ? `через ${hours} ч.` : `in ${hours}h`;
+    }
+    if (mins > 0) {
+      return isRu ? `через ${mins} мин.` : `in ${mins}m`;
+    }
+  }
+  return str;
+}
+
 function renderLimits(data) {
   const wrap = $('#limits-wrap');
   if (!wrap) return;
@@ -3193,8 +3383,9 @@ function renderLimits(data) {
       pfill.style.width = Math.max(0, Math.min(100, pctNum)) + '%';
       pbar.append(pfill);
 
+      const dispReset = formatResetDisplay(it.reset, w);
       const tipText = `${grpName} (${winName}): ` + t('limits.rem', { pct: exactPct }) +
-        ` (${t('limits.used', { pct: usedPct })})` + (it.reset ? ` · ${t('limits.reset', { val: it.reset })}` : '') +
+        ` (${t('limits.used', { pct: usedPct })})` + (it.reset ? ` · ${dispReset}` : '') +
         (it.assumed ? t('limits.assumed') : '');
       const tipBox = h('span', 'limit-tip', tipText);
 
@@ -3203,7 +3394,7 @@ function renderLimits(data) {
       chip.append(itemWrap);
 
       tip += `• ${winName}: ` + t('limits.rem', { pct: exactPct }) + ` (${t('limits.used', { pct: usedPct })})` +
-        (it.reset ? ` (${t('limits.reset', { val: it.reset })})` : '') + (it.assumed ? t('limits.assumed') : '') + '\n';
+        (it.reset ? ` (${dispReset})` : '') + (it.assumed ? t('limits.assumed') : '') + '\n';
     }
 
     if (data.age != null) {
@@ -3270,7 +3461,10 @@ function showLimitsModal() {
           tdBar.append(pbar);
           tr.append(tdBar);
 
-          tr.append(h('td', '', it.reset || '—'));
+          const dispReset = formatResetDisplay(it.reset, w);
+          const tdReset = h('td', '', dispReset);
+          if (it.reset && it.reset !== dispReset) tdReset.title = it.reset;
+          tr.append(tdReset);
           tbody.append(tr);
         }
       }

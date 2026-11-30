@@ -746,7 +746,8 @@ def parse_usage(text):
     default_used = len(_USED.findall(text)) > len(_REMAIN.findall(text))
     default_known = bool(_REMAIN.search(text) or _USED.search(text))
     items, grp, win = {}, None, None
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
         found = [g for g, rx in _GROUPS if rx.search(line)]
         if len(found) == 1 and found[0] != grp:
             grp, win = found[0], None
@@ -777,6 +778,12 @@ def parse_usage(text):
                 used = default_used
             known = bool(_REMAIN.search(seg) or _USED.search(seg)) or default_known
             rm = _RESET.search(line[line.lower().find(seg.lower()[:12]):] if seg else line) or _RESET.search(seg)
+            if not rm:
+                for next_offset in (1, 2):
+                    if idx + next_offset < len(lines):
+                        rm = _RESET.search(lines[idx + next_offset])
+                        if rm:
+                            break
             item = {"remaining": round(1 - frac if used else frac, 3), "reset": rm.group(1).strip() if rm else None, "assumed": not known}
             g = grp or "all"
             cur = items.setdefault(g, {}).get(w)
