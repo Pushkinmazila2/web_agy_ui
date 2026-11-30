@@ -2786,13 +2786,24 @@ async function mcpSettings() {
         const bAllReset = h('button', 'mcp-perm-btn', t('mcp.perm_all_reset') || 'Сброс (*)');
         bAllAllow.type = bAllAsk.type = bAllDeny.type = bAllReset.type = 'button';
 
-        async function updatePerm(tool, level) {
+        async function updatePerm(toolsOrTool, level, onSuccessMsg = null) {
           try {
-            const res = await post('/api/mcp/permission', { server: id, tool, level });
+            const isBatch = Array.isArray(toolsOrTool);
+            const payload = {
+              server: id,
+              level,
+              cleanup_wildcards: true
+            };
+            if (isBatch) {
+              payload.tools = toolsOrTool;
+            } else {
+              payload.tool = toolsOrTool;
+            }
+            const res = await post('/api/mcp/permission', payload);
             if (res.ok) {
               const resData = await res.json();
               data.mcpPermissions = resData.mcpPermissions;
-              toast(t('mcp.perm_saved') || 'Разрешение обновлено', 'ok');
+              toast(onSuccessMsg || t('mcp.perm_saved') || 'Разрешение обновлено', 'ok');
               renderToolsAndPermissions(cachedTools, lastTestRes);
             } else {
               toast(await errText(res));
@@ -2800,6 +2811,30 @@ async function mcpSettings() {
           } catch (e) {
             toast('Ошибка: ' + e.message);
           }
+        }
+
+        function matchToolPatterns(toolName, filterStr) {
+          if (!filterStr) return false;
+          const patterns = filterStr.split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
+          if (patterns.length === 0) return false;
+
+          for (const rawPat of patterns) {
+            if (rawPat === '*') return true;
+            if (rawPat.includes('*') || rawPat.includes('?')) {
+              const rxStr = '^' + rawPat.split('*').map(part => {
+                return part.split('?').map(p => p.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')).join('.');
+              }).join('.*') + '$';
+              try {
+                const rx = new RegExp(rxStr, 'i');
+                if (rx.test(toolName)) return true;
+              } catch (_) {}
+            } else {
+              const tLow = toolName.toLowerCase();
+              const pLow = rawPat.toLowerCase();
+              if (tLow === pLow || tLow.includes(pLow)) return true;
+            }
+          }
+          return false;
         }
 
         bAllAllow.onclick = () => updatePerm('*', 'allow');
@@ -2831,6 +2866,38 @@ async function mcpSettings() {
               emptyH.style.padding = '8px 4px';
               listWrap.append(emptyH);
               return;
+            }
+
+            if (q) {
+              const batchBar = h('div', 'mcp-batch-bar');
+              batchBar.style.display = 'flex';
+              batchBar.style.flexWrap = 'wrap';
+              batchBar.style.alignItems = 'center';
+              batchBar.style.gap = '6px';
+              batchBar.style.padding = '6px 8px';
+              batchBar.style.margin = '4px 0 8px 0';
+              batchBar.style.background = 'var(--bg-subtle, rgba(255,255,255,0.04))';
+              batchBar.style.borderRadius = '6px';
+              batchBar.style.fontSize = '12px';
+
+              const bLabel = h('span', '', (t('mcp.batch_for_filtered', { count: filtered.length }) || `Для найденных (${filtered.length}):`));
+              bLabel.style.fontWeight = '500';
+              batchBar.append(bLabel);
+
+              const bAllow = h('button', 'mcp-perm-btn', t('mcp.perm_allow') || '🟢 Разрешить');
+              const bAsk = h('button', 'mcp-perm-btn', t('mcp.perm_ask') || '🟡 Спрашивать');
+              const bDeny = h('button', 'mcp-perm-btn', t('mcp.perm_deny') || '🔴 Запретить');
+              const bReset = h('button', 'mcp-perm-btn', t('mcp.perm_default') || 'Сброс');
+              bAllow.type = bAsk.type = bDeny.type = bReset.type = 'button';
+
+              const fNames = filtered.map(t => t.name);
+              bAllow.onclick = () => updatePerm(fNames, 'allow', `✓ Разрешено ${fNames.length} инстр.`);
+              bAsk.onclick = () => updatePerm(fNames, 'ask', `✓ Установлено «Спрашивать» для ${fNames.length} инстр.`);
+              bDeny.onclick = () => updatePerm(fNames, 'deny', `✓ Запрещено ${fNames.length} инстр.`);
+              bReset.onclick = () => updatePerm(fNames, 'default', `✓ Сброшены разрешения для ${fNames.length} инстр.`);
+
+              batchBar.append(bAllow, bAsk, bDeny, bReset);
+              listWrap.append(batchBar);
             }
 
             for (const tl of filtered) {
@@ -2878,28 +2945,72 @@ async function mcpSettings() {
         }
 
         const rulesWrap = h('div', 'mcp-rules-wrap');
-        const customRulesHeading = h('div', 'hint', t('mcp.perm_custom_rule') || 'Свои правила (инструмент или маска):');
+        const customRulesHeading = h('div', 'hint', t('mcp.perm_custom_rule') || 'Выдача прав по фильтру / маске (напр. query_*, get_*, *read):');
         rulesWrap.append(customRulesHeading);
 
         const customAddRow = h('div', 'mcp-env-row');
         customAddRow.style.marginTop = '4px';
         const inCustomTool = h('input');
         inCustomTool.type = 'text';
-        inCustomTool.placeholder = 'напр. query_*, delete_*';
+        inCustomTool.placeholder = 'напр. query_*, get_*, *read, delete_*';
         inCustomTool.style.width = '50%';
         const selCustomLevel = h('select');
         selCustomLevel.style.width = '30%';
         const optAl = h('option', '', t('mcp.perm_allow') || 'Разрешить'); optAl.value = 'allow';
         const optAs = h('option', '', t('mcp.perm_ask') || 'Спрашивать'); optAs.value = 'ask';
         const optDe = h('option', '', t('mcp.perm_deny') || 'Запретить'); optDe.value = 'deny';
-        selCustomLevel.append(optAl, optAs, optDe);
+        const optDef = h('option', '', t('mcp.perm_default') || 'Сброс'); optDef.value = 'default';
+        selCustomLevel.append(optAl, optAs, optDe, optDef);
 
-        const btnAddCustom = h('button', '', t('mcp.perm_custom_add') || '＋ Добавить');
+        const btnAddCustom = h('button', '', t('mcp.perm_custom_add') || 'Применить к найденным');
         btnAddCustom.type = 'button';
-        btnAddCustom.onclick = () => {
+        btnAddCustom.onclick = async () => {
           const val = inCustomTool.value.trim();
-          if (!val) return;
-          updatePerm(val, selCustomLevel.value);
+          if (!val) {
+            toast(t('mcp.filter_empty') || 'Укажите фильтр или маску (напр. query_*, get_*)');
+            return;
+          }
+
+          let list = cachedTools;
+          if (!list || list.length === 0) {
+            toast(t('mcp.loading_tools') || '⏳ Загрузка инструментов сервера…');
+            btnAddCustom.disabled = true;
+            try {
+              const tr = await post('/api/mcp/test', {
+                transport: isHttp ? 'http' : 'stdio',
+                config: cfg
+              });
+              const res = await tr.json();
+              lastTestRes = res;
+              cachedTools = res.tools || [];
+              list = cachedTools;
+            } catch (err) {
+              toast('Ошибка подключения к серверу: ' + err.message);
+              btnAddCustom.disabled = false;
+              return;
+            }
+            btnAddCustom.disabled = false;
+          }
+
+          if (!list || list.length === 0) {
+            toast(t('mcp.no_tools_on_server') || 'Список инструментов пуст или сервер недоступен');
+            return;
+          }
+
+          const matched = list.filter(tl => matchToolPatterns(tl.name, val));
+          if (matched.length === 0) {
+            toast(t('mcp.filter_no_match', { filter: val }) || `Инструменты по фильтру «${val}» не найдены`);
+            return;
+          }
+
+          const lvl = selCustomLevel.value;
+          const lvlTitle = selCustomLevel.options[selCustomLevel.selectedIndex]?.text || lvl;
+          const toolNames = matched.map(m => m.name);
+          const msg = t('mcp.filter_applied', { count: toolNames.length, filter: val, level: lvlTitle }) ||
+            `✓ Применено «${lvlTitle}» к ${toolNames.length} инстр. (${val})`;
+
+          await updatePerm(toolNames, lvl, msg);
+          inCustomTool.value = '';
         };
         customAddRow.append(inCustomTool, selCustomLevel, btnAddCustom);
         rulesWrap.append(customAddRow);
@@ -2945,6 +3056,9 @@ async function mcpSettings() {
       btnPerms.onclick = () => {
         if (toolsBox.style.display === 'none') {
           renderToolsAndPermissions(cachedTools, lastTestRes);
+          if (!cachedTools && !btnTest.disabled) {
+            btnTest.click();
+          }
         } else {
           toolsBox.style.display = 'none';
         }

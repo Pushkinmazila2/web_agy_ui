@@ -1251,14 +1251,12 @@ async def api_mcp_delete(request):
 async def api_mcp_permission(request):
     b = await request.json()
     server_id = (b.get("server") or "").strip()
-    tool_name = (b.get("tool") or "*").strip()
+    tools = b.get("tools")
+    tool_name = b.get("tool")
     level = (b.get("level") or "default").strip().lower()
 
     if not server_id or not re.match(r"^[a-zA-Z0-9_\-\.]+$", server_id):
         raise web.HTTPBadRequest(text="Неверный ID сервера")
-
-    if tool_name != "*" and not re.match(r"^[a-zA-Z0-9_\-\.\*]+$", tool_name):
-        raise web.HTTPBadRequest(text="Неверное имя инструмента")
 
     if level not in ("allow", "ask", "deny", "default"):
         raise web.HTTPBadRequest(text="Недопустимый уровень разрешения (allow, ask, deny, default)")
@@ -1267,7 +1265,35 @@ async def api_mcp_permission(request):
     if err and not b.get("force"):
         raise web.HTTPConflict(text=f"settings.json повреждён ({err})")
 
-    set_mcp_permission(cfg, server_id, tool_name, level)
+    # Determine list of tools to update (single tool or batch of tools)
+    if isinstance(tools, list):
+        tools_list = [str(t).strip() for t in tools if str(t).strip()]
+    elif tool_name is not None:
+        tools_list = [str(tool_name).strip()]
+    else:
+        tools_list = ["*"]
+
+    valid_tools = []
+    for t in tools_list:
+        if t == "*" or re.match(r"^[a-zA-Z0-9_\-\.\*]+$", t):
+            valid_tools.append(t)
+
+    if not valid_tools:
+        raise web.HTTPBadRequest(text="Не указаны инструменты для обновления")
+
+    for t in valid_tools:
+        set_mcp_permission(cfg, server_id, t, level)
+
+    # Clean up any literal non-* wildcards (e.g. mcp(server/query_*)) if requested
+    if b.get("cleanup_wildcards", True):
+        perms = cfg.get("permissions") or {}
+        for lvl in ("allow", "ask", "deny"):
+            if lvl in perms and isinstance(perms[lvl], list):
+                perms[lvl] = [
+                    r for r in perms[lvl]
+                    if not (r.startswith(f"mcp({server_id}/") and "*" in r and not r.endswith("/*)"))
+                ]
+
     try:
         write_settings(cfg)
     except OSError as e:
@@ -1276,8 +1302,9 @@ async def api_mcp_permission(request):
     return web.json_response({
         "ok": True,
         "server": server_id,
-        "tool": tool_name,
+        "tools": valid_tools,
         "level": level,
+        "updatedCount": len(valid_tools),
         "mcpPermissions": extract_mcp_permissions(cfg)
     })
 
