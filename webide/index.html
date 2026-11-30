@@ -2440,6 +2440,38 @@ if ($('#btn-notif')) {
 }
 
 let ws = null, ended = false;
+let reconnectBanner = null;
+
+function showReconnectBanner(text = null) {
+  if (!reconnectBanner) {
+    reconnectBanner = h('div', 'reconnect-banner');
+    reconnectBanner.style.position = 'fixed';
+    reconnectBanner.style.top = '12px';
+    reconnectBanner.style.left = '50%';
+    reconnectBanner.style.transform = 'translateX(-50%)';
+    reconnectBanner.style.zIndex = '9999';
+    reconnectBanner.style.background = '#d29922';
+    reconnectBanner.style.color = '#0d1117';
+    reconnectBanner.style.padding = '8px 18px';
+    reconnectBanner.style.borderRadius = '20px';
+    reconnectBanner.style.boxShadow = '0 4px 16px rgba(0,0,0,0.5)';
+    reconnectBanner.style.fontWeight = 'bold';
+    reconnectBanner.style.fontSize = '12px';
+    reconnectBanner.style.display = 'flex';
+    reconnectBanner.style.alignItems = 'center';
+    reconnectBanner.style.gap = '8px';
+    document.body.append(reconnectBanner);
+  }
+  reconnectBanner.innerHTML = `<span style="width:13px;height:13px;border:2px solid rgba(0,0,0,0.25);border-top-color:#000;border-radius:50%;display:inline-block;animation:spin 0.8s linear infinite;"></span> ` + (text || 'Связь с контейнером потеряна (перезапуск). Переподключение…');
+  reconnectBanner.style.display = 'flex';
+}
+
+function hideReconnectBanner() {
+  if (reconnectBanner) {
+    reconnectBanner.style.display = 'none';
+  }
+}
+
 function connect() {
   if (!S.project) return;
   if (ws) { ws.onclose = null; ws.close(); }
@@ -2448,6 +2480,9 @@ function connect() {
   u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const sock = ws = new WebSocket(u);
   sock.binaryType = 'arraybuffer';
+  sock.onopen = () => {
+    hideReconnectBanner();
+  };
   sock.onmessage = e => {
     if (typeof e.data === 'string') {
       if (JSON.parse(e.data).type === 'exit') {
@@ -2463,7 +2498,15 @@ function connect() {
     }
     updateScrollBtn();
   };
-  sock.onclose = () => { if (sock === ws && !ended) setTimeout(() => sock === ws && connect(), 1500); };
+  sock.onclose = () => {
+    if (sock === ws && !ended) {
+      showReconnectBanner();
+      fetch('/init-status?t=' + Date.now()).then(r => {
+        if (r.ok) location.reload();
+      }).catch(() => {});
+      setTimeout(() => sock === ws && connect(), 1500);
+    }
+  };
 }
 term.onData(d => {
   if (ended) { ended = false; connect(); return; }
