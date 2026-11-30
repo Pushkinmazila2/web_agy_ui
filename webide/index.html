@@ -241,6 +241,30 @@
   .mcp-badge.off { background:#3c3c3c; color:#888; border:1px solid #555; }
   .mcp-badge.scope { background:#1e3a5f; color:#79c0ff; border:1px solid #388bfd44; }
   .mcp-badge.proto { background:#3b2d54; color:#d2a8ff; border:1px solid #8957e544; }
+  .mcp-badge.perm-allow { background:#1f4a2e; color:#7ee787; border:1px solid #238636; }
+  .mcp-badge.perm-ask { background:#4d3800; color:#e3b341; border:1px solid #9e6a03; }
+  .mcp-badge.perm-deny { background:#491b1b; color:#f85149; border:1px solid #da3633; }
+  .mcp-perm-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 10px; background:#161b22; border-radius:4px; margin:8px 0; border:1px solid #30363d; font-size:12px; }
+  .mcp-perm-group { display:inline-flex; border-radius:4px; overflow:hidden; border:1px solid #3c3c40; font-size:11px; }
+  .mcp-perm-btn { background:#2a2a2e; color:#8b949e; border:none; border-right:1px solid #3c3c40; padding:3px 7px; cursor:pointer; font-weight:500; font-size:11px; transition:all .15s; }
+  .mcp-perm-btn:last-child { border-right:none; }
+  .mcp-perm-btn:hover { background:#38383e; color:#fff; }
+  .mcp-perm-btn.active-allow { background:#1f4a2e; color:#7ee787; font-weight:bold; }
+  .mcp-perm-btn.active-ask { background:#4d3800; color:#e3b341; font-weight:bold; }
+  .mcp-perm-btn.active-deny { background:#491b1b; color:#f85149; font-weight:bold; }
+  .mcp-perm-inherited { font-size:10px; color:#8b949e; margin-left:4px; }
+  .mcp-tools-list { max-height:360px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:6px; padding-right:4px; }
+  .mcp-tool-row { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:6px 8px; background:#1b232c; border-radius:4px; border:1px solid #283747; }
+  .mcp-tool-info { flex:1; min-width:0; }
+  .mcp-search-input { width:100%; box-sizing:border-box; background:#0d1117; border:1px solid #30363d; color:var(--fg); padding:5px 8px; border-radius:4px; font-size:11px; margin-top:4px; }
+  .mcp-rules-wrap { margin-top:8px; padding-top:8px; border-top:1px solid #283747; }
+  .mcp-rules-list { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .mcp-rule-tag { display:inline-flex; align-items:center; gap:5px; font-family:ui-monospace, monospace; font-size:11px; padding:2px 6px; border-radius:3px; background:#21262d; border:1px solid #30363d; }
+  .mcp-rule-tag.allow { border-color:#238636; color:#7ee787; }
+  .mcp-rule-tag.ask { border-color:#d29922; color:#e3b341; }
+  .mcp-rule-tag.deny { border-color:#da3633; color:#f85149; }
+  .mcp-rule-del { cursor:pointer; color:#8b949e; font-weight:bold; padding:0 2px; }
+  .mcp-rule-del:hover { color:#f85149; }
   .mcp-server-details { font-family:ui-monospace, monospace; font-size:11px; color:#bbb; background:#1e1e1e; padding:6px 8px; border-radius:4px; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
   .mcp-server-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
   .mcp-tools-box { background:#1b232c; border:1px solid #2d455d; border-radius:4px; padding:8px 10px; margin-top:4px; font-size:12px; }
@@ -2547,14 +2571,195 @@ async function mcpSettings() {
       const bProto = h('span', 'mcp-badge proto', isHttp ? 'http' : 'stdio');
       const bScope = h('span', 'mcp-badge scope', scope === 'global' ? 'Global' : 'Project');
       titleWrap.append(bStatus, bProto, bScope);
+
+      const srvPerms = data.mcpPermissions?.[id] || {};
+      const wildcardPerm = srvPerms['*'];
+      if (wildcardPerm === 'allow') {
+        titleWrap.append(h('span', 'mcp-badge perm-allow', 'Allow *'));
+      } else if (wildcardPerm === 'deny') {
+        titleWrap.append(h('span', 'mcp-badge perm-deny', 'Deny *'));
+      } else if (wildcardPerm === 'ask') {
+        titleWrap.append(h('span', 'mcp-badge perm-ask', 'Ask *'));
+      }
       header.append(titleWrap);
 
       const actions = h('div', 'mcp-server-actions');
 
       const btnTest = h('button', '', t('mcp.btn_test') || '🔍 Проверить');
       btnTest.type = 'button';
+      const btnPerms = h('button', '', t('mcp.btn_perms') || '🛡 Разрешения');
+      btnPerms.type = 'button';
       const toolsBox = h('div', 'mcp-tools-box');
       toolsBox.style.display = 'none';
+
+      let cachedTools = null;
+      let lastTestRes = null;
+
+      function renderToolsAndPermissions(toolsList = null, testResult = null) {
+        toolsBox.textContent = '';
+        toolsBox.style.display = 'block';
+
+        if (testResult) {
+          if (testResult.ok) {
+            const okMsg = h('div', '', (t('mcp.test_ok') || '✓ Сервер ответил') + (testResult.serverInfo?.name ? ` [${testResult.serverInfo.name} ${testResult.serverInfo.version || ''}]` : ''));
+            okMsg.style.color = '#7ee787'; okMsg.style.fontWeight = 'bold';
+            toolsBox.append(okMsg);
+          } else {
+            const errMsg = h('div', '', t('mcp.test_err', { err: testResult.error }) || `⚠ Ошибка: ${testResult.error}`);
+            errMsg.style.color = '#f48771';
+            toolsBox.append(errMsg);
+          }
+        }
+
+        const currentSrvPerms = data.mcpPermissions?.[id] || {};
+        const srvWildcard = currentSrvPerms['*'] || 'default';
+
+        const permBar = h('div', 'mcp-perm-bar');
+        const pbLabel = h('span', '', t('mcp.perms_all_label') || 'Все инструменты сервера (mcp(' + id + '/*)):');
+        pbLabel.style.fontWeight = '500';
+        permBar.append(pbLabel);
+
+        const pbGroup = h('div', 'mcp-perm-group');
+        const bAllAllow = h('button', 'mcp-perm-btn' + (srvWildcard === 'allow' ? ' active-allow' : ''), t('mcp.perm_all_allow') || '🟢 Разрешить всё (*)');
+        const bAllAsk = h('button', 'mcp-perm-btn' + (srvWildcard === 'ask' ? ' active-ask' : ''), t('mcp.perm_all_ask') || '🟡 Спрашивать (*)');
+        const bAllDeny = h('button', 'mcp-perm-btn' + (srvWildcard === 'deny' ? ' active-deny' : ''), t('mcp.perm_all_deny') || '🔴 Запретить всё (*)');
+        const bAllReset = h('button', 'mcp-perm-btn', t('mcp.perm_all_reset') || 'Сброс (*)');
+        bAllAllow.type = bAllAsk.type = bAllDeny.type = bAllReset.type = 'button';
+
+        async function updatePerm(tool, level) {
+          try {
+            const res = await post('/api/mcp/permission', { server: id, tool, level });
+            if (res.ok) {
+              const resData = await res.json();
+              data.mcpPermissions = resData.mcpPermissions;
+              toast(t('mcp.perm_saved') || 'Разрешение обновлено', 'ok');
+              renderToolsAndPermissions(cachedTools, lastTestRes);
+            } else {
+              toast(await errText(res));
+            }
+          } catch (e) {
+            toast('Ошибка: ' + e.message);
+          }
+        }
+
+        bAllAllow.onclick = () => updatePerm('*', 'allow');
+        bAllAsk.onclick = () => updatePerm('*', 'ask');
+        bAllDeny.onclick = () => updatePerm('*', 'deny');
+        bAllReset.onclick = () => updatePerm('*', 'default');
+
+        pbGroup.append(bAllAllow, bAllAsk, bAllDeny, bAllReset);
+        permBar.append(pbGroup);
+        toolsBox.append(permBar);
+
+        if (toolsList && toolsList.length > 0) {
+          const searchBox = h('input', 'mcp-search-input');
+          searchBox.placeholder = t('mcp.perm_tools_search') || 'Поиск по названию инструмента…';
+
+          const countHint = h('div', 'hint', (t('mcp.tools_found', { count: toolsList.length }) || `Доступные инструменты (${toolsList.length}):`));
+          countHint.style.marginTop = '4px';
+          toolsBox.append(countHint, searchBox);
+
+          const listWrap = h('div', 'mcp-tools-list');
+
+          function renderToolRows(filterQuery = '') {
+            listWrap.textContent = '';
+            const q = filterQuery.toLowerCase().trim();
+            const filtered = q ? toolsList.filter(t => (t.name || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q)) : toolsList;
+
+            if (filtered.length === 0) {
+              const emptyH = h('div', 'hint', 'Ничего не найдено');
+              emptyH.style.padding = '8px 4px';
+              listWrap.append(emptyH);
+              return;
+            }
+
+            for (const tl of filtered) {
+              const row = h('div', 'mcp-tool-row');
+              const info = h('div', 'mcp-tool-info');
+              const nameLine = h('div', 'mcp-tool-name', tl.name);
+              info.append(nameLine);
+              if (tl.description) info.append(h('div', 'mcp-tool-desc', tl.description));
+
+              const directPerm = currentSrvPerms[tl.name];
+              const effectivePerm = directPerm || (srvWildcard !== 'default' ? srvWildcard : 'ask');
+
+              if (!directPerm) {
+                const inhSpan = h('span', 'mcp-perm-inherited', srvWildcard !== 'default' ? (srvWildcard === 'allow' ? (t('mcp.perm_inherited_allow') || '(разрешено сервером)') : (t('mcp.perm_inherited_deny') || '(запрещено сервером)')) : (t('mcp.perm_inherited_ask') || '(по умолч.)'));
+                nameLine.append(inhSpan);
+              }
+
+              const pill = h('div', 'mcp-perm-group');
+              const btnAllow = h('button', 'mcp-perm-btn' + (effectivePerm === 'allow' ? ' active-allow' : ''), t('mcp.perm_allow') || 'Разрешить');
+              const btnAsk = h('button', 'mcp-perm-btn' + (effectivePerm === 'ask' ? ' active-ask' : ''), t('mcp.perm_ask') || 'Спрашивать');
+              const btnDeny = h('button', 'mcp-perm-btn' + (effectivePerm === 'deny' ? ' active-deny' : ''), t('mcp.perm_deny') || 'Запретить');
+              btnAllow.type = btnAsk.type = btnDeny.type = 'button';
+
+              btnAllow.onclick = () => updatePerm(tl.name, 'allow');
+              btnAsk.onclick = () => updatePerm(tl.name, directPerm ? 'default' : 'ask');
+              btnDeny.onclick = () => updatePerm(tl.name, 'deny');
+
+              pill.append(btnAllow, btnAsk, btnDeny);
+              row.append(info, pill);
+              listWrap.append(row);
+            }
+          }
+
+          searchBox.oninput = () => renderToolRows(searchBox.value);
+          renderToolRows('');
+          toolsBox.append(listWrap);
+        } else if (!testResult) {
+          const noToolsWrap = h('div', '');
+          noToolsWrap.style.margin = '8px 0';
+          const btnFetchTools = h('button', '', t('mcp.btn_test') || '🔍 Загрузить список инструментов сервера');
+          btnFetchTools.type = 'button';
+          btnFetchTools.onclick = () => btnTest.click();
+          noToolsWrap.append(btnFetchTools);
+          toolsBox.append(noToolsWrap);
+        }
+
+        const rulesWrap = h('div', 'mcp-rules-wrap');
+        const customRulesHeading = h('div', 'hint', t('mcp.perm_custom_rule') || 'Свои правила (инструмент или маска):');
+        rulesWrap.append(customRulesHeading);
+
+        const customAddRow = h('div', 'mcp-env-row');
+        customAddRow.style.marginTop = '4px';
+        const inCustomTool = h('input');
+        inCustomTool.type = 'text';
+        inCustomTool.placeholder = 'напр. query_*, delete_*';
+        inCustomTool.style.width = '50%';
+        const selCustomLevel = h('select');
+        selCustomLevel.style.width = '30%';
+        const optAl = h('option', '', t('mcp.perm_allow') || 'Разрешить'); optAl.value = 'allow';
+        const optAs = h('option', '', t('mcp.perm_ask') || 'Спрашивать'); optAs.value = 'ask';
+        const optDe = h('option', '', t('mcp.perm_deny') || 'Запретить'); optDe.value = 'deny';
+        selCustomLevel.append(optAl, optAs, optDe);
+
+        const btnAddCustom = h('button', '', t('mcp.perm_custom_add') || '＋ Добавить');
+        btnAddCustom.type = 'button';
+        btnAddCustom.onclick = () => {
+          const val = inCustomTool.value.trim();
+          if (!val) return;
+          updatePerm(val, selCustomLevel.value);
+        };
+        customAddRow.append(inCustomTool, selCustomLevel, btnAddCustom);
+        rulesWrap.append(customAddRow);
+
+        const existingEntries = Object.entries(currentSrvPerms).filter(([k]) => k !== '*');
+        if (existingEntries.length > 0) {
+          const tagsList = h('div', 'mcp-rules-list');
+          for (const [toolK, permLvl] of existingEntries) {
+            const tag = h('div', 'mcp-rule-tag ' + permLvl);
+            tag.append(h('span', '', `${toolK} → ${permLvl}`));
+            const delX = h('span', 'mcp-rule-del', '✕');
+            delX.onclick = () => updatePerm(toolK, 'default');
+            tag.append(delX);
+            tagsList.append(tag);
+          }
+          rulesWrap.append(tagsList);
+        }
+
+        toolsBox.append(rulesWrap);
+      }
 
       btnTest.onclick = async () => {
         btnTest.disabled = true;
@@ -2565,36 +2770,23 @@ async function mcpSettings() {
             config: cfg
           });
           const res = await tr.json();
-          toolsBox.style.display = 'block';
-          toolsBox.textContent = '';
-          if (res.ok) {
-            const okMsg = h('div', '', (t('mcp.test_ok') || '✓ Сервер ответил') + (res.serverInfo?.name ? ` [${res.serverInfo.name} ${res.serverInfo.version || ''}]` : ''));
-            okMsg.style.color = '#7ee787'; okMsg.style.fontWeight = 'bold';
-            toolsBox.append(okMsg);
-
-            if (res.tools && res.tools.length > 0) {
-              toolsBox.append(h('div', 'hint', t('mcp.tools_found', { count: res.tools.length }) || `Доступные инструменты (${res.tools.length}):`));
-              for (const tl of res.tools) {
-                const ti = h('div', 'mcp-tool-item');
-                ti.append(h('div', 'mcp-tool-name', tl.name));
-                if (tl.description) ti.append(h('div', 'mcp-tool-desc', tl.description));
-                toolsBox.append(ti);
-              }
-            } else {
-              toolsBox.append(h('div', 'hint', t('mcp.tools_empty') || 'Сервер подключен, инструменты не объявлены'));
-            }
-          } else {
-            const errMsg = h('div', '', t('mcp.test_err', { err: res.error }) || `⚠ Ошибка: ${res.error}`);
-            errMsg.style.color = '#f48771';
-            toolsBox.append(errMsg);
-          }
+          lastTestRes = res;
+          cachedTools = res.tools || [];
+          renderToolsAndPermissions(cachedTools, res);
         } catch (e) {
-          toolsBox.style.display = 'block';
-          toolsBox.textContent = '⚠ Ошибка: ' + e.message;
-          toolsBox.style.color = '#f48771';
+          lastTestRes = { ok: false, error: e.message };
+          renderToolsAndPermissions(cachedTools, lastTestRes);
         } finally {
           btnTest.disabled = false;
           btnTest.textContent = t('mcp.btn_test') || '🔍 Проверить';
+        }
+      };
+
+      btnPerms.onclick = () => {
+        if (toolsBox.style.display === 'none') {
+          renderToolsAndPermissions(cachedTools, lastTestRes);
+        } else {
+          toolsBox.style.display = 'none';
         }
       };
 
@@ -2635,7 +2827,7 @@ async function mcpSettings() {
         }
       };
 
-      actions.append(btnTest, btnToggle, btnEdit, btnDel);
+      actions.append(btnTest, btnPerms, btnToggle, btnEdit, btnDel);
       header.append(actions);
       card.append(header);
 
@@ -2750,6 +2942,18 @@ async function mcpSettings() {
 
     fg.append(wrapStdio);
     fg.append(wrapHttp);
+
+    const permSel = h('select');
+    const optPermAsk = h('option', '', t('mcp.form_perm_ask') || '🟡 Спрашивать подтверждение (Ask - по умолчанию)'); optPermAsk.value = 'default';
+    const optPermAllow = h('option', '', t('mcp.form_perm_allow') || '🟢 Разрешить все инструменты автоматически (Allow)'); optPermAllow.value = 'allow';
+    const optPermDeny = h('option', '', t('mcp.form_perm_deny') || '🔴 Запретить все инструменты (Deny)'); optPermDeny.value = 'deny';
+    permSel.append(optPermAsk, optPermAllow, optPermDeny);
+    const currServerPerm = (data.mcpPermissions?.[edit.id]?.['*']) || 'default';
+    permSel.value = currServerPerm;
+    const lPerm = h('label', 'fld full', h('span', '', t('mcp.form_perm_label') || 'Разрешение для инструментов'));
+    lPerm.append(permSel);
+    fg.append(lPerm);
+
     form.append(fg);
 
     const formToolsBox = h('div', 'mcp-tools-box');
@@ -2839,7 +3043,8 @@ async function mcpSettings() {
           oldId: isEdit ? edit.id : undefined,
           enabled: edit.enabled !== false,
           transport: isH ? 'http' : 'stdio',
-          config
+          config,
+          toolPermission: permSel.value
         });
         if (res.ok) {
           toast(t('mcp.saved') || 'MCP сервер сохранен', 'ok');

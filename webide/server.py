@@ -1002,9 +1002,51 @@ def get_mcp_path_and_scope(scope: str, pid: str | None = None) -> tuple[Path, st
     return GLOBAL_MCP_PATH, "Global"
 
 
+def extract_mcp_permissions(cfg: dict) -> dict:
+    """
+    Returns a dict mapping:
+    server_id -> { tool_name: "allow" | "ask" | "deny" }
+    """
+    perms = (cfg.get("permissions") or {})
+    result = {}
+    for level in ("allow", "ask", "deny"):
+        rules = perms.get(level) or []
+        for r in rules:
+            if not isinstance(r, str):
+                continue
+            r = r.strip()
+            m = re.match(r"^mcp\(([^/)]+)(?:/([^)]+))?\)$", r)
+            if m:
+                srv = m.group(1).strip()
+                tool = (m.group(2) or "*").strip()
+                if srv not in result:
+                    result[srv] = {}
+                result[srv][tool] = level
+    return result
+
+
+def set_mcp_permission(cfg: dict, server_id: str, tool_name: str, level: str):
+    perms = cfg.setdefault("permissions", {})
+    for lvl in ("allow", "ask", "deny"):
+        if lvl not in perms or not isinstance(perms[lvl], list):
+            perms[lvl] = []
+
+    target_rule = f"mcp({server_id}/{tool_name})" if tool_name and tool_name != "*" else f"mcp({server_id}/*)"
+    alt_rule = f"mcp({server_id})" if (tool_name == "*" or not tool_name) else None
+
+    for lvl in ("allow", "ask", "deny"):
+        perms[lvl] = [r for r in perms[lvl] if r != target_rule and (not alt_rule or r != alt_rule)]
+
+    if level in ("allow", "ask", "deny"):
+        perms[level].append(target_rule)
+
+    return perms
+
+
 async def api_mcp_get(request):
     pid = request.query.get("project")
     g_servers, g_disabled, g_exists, g_err = read_mcp_file(GLOBAL_MCP_PATH)
+    settings_cfg, _, _ = read_settings()
     res = {
         "global": {
             "path": str(GLOBAL_MCP_PATH),
@@ -1019,7 +1061,8 @@ async def api_mcp_get(request):
             "has_npx": shutil.which("npx") is not None,
             "has_python3": shutil.which("python3") is not None,
             "has_uv": (shutil.which("uv") is not None) or (shutil.which("uvx") is not None),
-        }
+        },
+        "mcpPermissions": extract_mcp_permissions(settings_cfg)
     }
     if pid:
         try:
@@ -1083,6 +1126,30 @@ async def api_mcp_save(request):
     if old_id and old_id != server_id:
         servers.pop(old_id, None)
         disabled.pop(old_id, None)
+        # перенести правила разрешений при переименовании сервера
+        settings_cfg, _, _ = read_settings()
+        perms = settings_cfg.get("permissions") or {}
+        old_prefix = f"mcp({old_id}/"
+        old_full = f"mcp({old_id})"
+        migrated = False
+        for lvl in ("allow", "ask", "deny"):
+            if lvl in perms and isinstance(perms[lvl], list):
+                new_list = []
+                for r in perms[lvl]:
+                    if r.startswith(old_prefix):
+                        new_list.append(f"mcp({server_id}/{r[len(old_prefix):]}")
+                        migrated = True
+                    elif r == old_full or r == f"mcp({old_id}/*)":
+                        new_list.append(f"mcp({server_id}/*)")
+                        migrated = True
+                    else:
+                        new_list.append(r)
+                perms[lvl] = new_list
+        if migrated:
+            try:
+                write_settings(settings_cfg)
+            except Exception:
+                pass
 
     if enabled:
         servers[server_id] = cleaned_cfg
@@ -1096,7 +1163,23 @@ async def api_mcp_save(request):
     except OSError as e:
         raise web.HTTPInternalServerError(text=f"Не удалось записать {target_path}: {e}")
 
-    return web.json_response({"ok": True, "id": server_id, "path": str(target_path)})
+    # если в запросе передан уровень разрешения для всех инструментов сервера (toolPermission)
+    tool_perm = b.get("toolPermission")
+    if tool_perm and tool_perm in ("allow", "ask", "deny", "default"):
+        settings_cfg, _, _ = read_settings()
+        set_mcp_permission(settings_cfg, server_id, "*", tool_perm)
+        try:
+            write_settings(settings_cfg)
+        except Exception:
+            pass
+
+    settings_cfg, _, _ = read_settings()
+    return web.json_response({
+        "ok": True,
+        "id": server_id,
+        "path": str(target_path),
+        "mcpPermissions": extract_mcp_permissions(settings_cfg)
+    })
 
 
 async def api_mcp_toggle(request):
@@ -1135,7 +1218,61 @@ async def api_mcp_delete(request):
     servers.pop(server_id, None)
     disabled.pop(server_id, None)
     write_mcp_file(target_path, servers, disabled)
+
+    # очистить правила для удаленного сервера из settings.json
+    settings_cfg, _, _ = read_settings()
+    perms = settings_cfg.get("permissions") or {}
+    prefix = f"mcp({server_id}/"
+    full = f"mcp({server_id})"
+    full_star = f"mcp({server_id}/*)"
+    changed = False
+    for lvl in ("allow", "ask", "deny"):
+        if lvl in perms and isinstance(perms[lvl], list):
+            new_list = [r for r in perms[lvl] if not (r.startswith(prefix) or r == full or r == full_star)]
+            if len(new_list) != len(perms[lvl]):
+                perms[lvl] = new_list
+                changed = True
+    if changed:
+        try:
+            write_settings(settings_cfg)
+        except Exception:
+            pass
+
     return web.json_response({"ok": True})
+
+
+async def api_mcp_permission(request):
+    b = await request.json()
+    server_id = (b.get("server") or "").strip()
+    tool_name = (b.get("tool") or "*").strip()
+    level = (b.get("level") or "default").strip().lower()
+
+    if not server_id or not re.match(r"^[a-zA-Z0-9_\-\.]+$", server_id):
+        raise web.HTTPBadRequest(text="Неверный ID сервера")
+
+    if tool_name != "*" and not re.match(r"^[a-zA-Z0-9_\-\.\*]+$", tool_name):
+        raise web.HTTPBadRequest(text="Неверное имя инструмента")
+
+    if level not in ("allow", "ask", "deny", "default"):
+        raise web.HTTPBadRequest(text="Недопустимый уровень разрешения (allow, ask, deny, default)")
+
+    cfg, _, err = read_settings()
+    if err and not b.get("force"):
+        raise web.HTTPConflict(text=f"settings.json повреждён ({err})")
+
+    set_mcp_permission(cfg, server_id, tool_name, level)
+    try:
+        write_settings(cfg)
+    except OSError as e:
+        raise web.HTTPInternalServerError(text=f"Не удалось записать {SETTINGS_PATH}: {e}")
+
+    return web.json_response({
+        "ok": True,
+        "server": server_id,
+        "tool": tool_name,
+        "level": level,
+        "mcpPermissions": extract_mcp_permissions(cfg)
+    })
 
 
 async def api_mcp_test(request):
@@ -1731,6 +1868,7 @@ def main():
         web.post("/api/mcp/toggle", api_mcp_toggle),
         web.delete("/api/mcp", api_mcp_delete),
         web.post("/api/mcp/test", api_mcp_test),
+        web.post("/api/mcp/permission", api_mcp_permission),
         web.post("/api/agent/send", api_agent_send),
         web.post("/api/agent/key", api_agent_key),
         web.get("/api/agent/screen", api_agent_screen),

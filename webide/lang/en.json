@@ -368,6 +368,27 @@
     "btn_save_restart": "Save and restart agent (-c)",
     "saved": "MCP server saved",
     "toggled": "Server status changed",
-    "deleted": "Server deleted"
+    "deleted": "Server deleted",
+    "btn_perms": "🛡 Permissions",
+    "perms_all_label": "All server tools:",
+    "perm_allow": "Allow",
+    "perm_ask": "Ask",
+    "perm_deny": "Deny",
+    "perm_default": "Default",
+    "perm_all_allow": "🟢 Allow all (*)",
+    "perm_all_ask": "🟡 Ask all (*)",
+    "perm_all_deny": "🔴 Deny all (*)",
+    "perm_all_reset": "Reset (*)",
+    "perm_tools_search": "Search tool name…",
+    "perm_custom_rule": "＋ Custom rule (tool or pattern)",
+    "perm_custom_add": "Add rule",
+    "perm_saved": "Permission updated",
+    "perm_inherited_allow": "(allowed by server)",
+    "perm_inherited_deny": "(denied by server)",
+    "perm_inherited_ask": "(default)",
+    "form_perm_label": "Tool permissions",
+    "form_perm_ask": "🟡 Ask for confirmation (Ask - default)",
+    "form_perm_allow": "🟢 Allow all tools automatically (Allow)",
+    "form_perm_deny": "🔴 Deny all tools (Deny)"
   }
 }
