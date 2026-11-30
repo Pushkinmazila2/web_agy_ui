@@ -146,7 +146,12 @@
     "notif_done_title": "✅ {name}: Задача завершена",
     "notif_ask_title": "❓ {name}: Требуется подтверждение",
     "notif_done_body": "Агент закончил выполнение",
-    "notif_ask_body": "Агент ожидает подтверждения или ответа"
+    "notif_ask_body": "Агент ожидает подтверждения или ответа",
+    "notif_btn_allow": "✓ Разрешить",
+    "notif_btn_deny": "✕ Отмена",
+    "notif_btn_open": "🔍 Открыть",
+    "notif_action_sent": "Действие передано агенту: {action}",
+    "notif_mobile_hint": "Для мобильных браузеров требуется HTTPS. На iOS добавьте сайт на экран «Домой» (PWA)."
   },
   "settings": {
     "title": "Настройки агента",

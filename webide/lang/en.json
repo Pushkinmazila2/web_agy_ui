@@ -146,7 +146,12 @@
     "notif_done_title": "✅ {name}: Task finished",
     "notif_ask_title": "❓ {name}: Action required",
     "notif_done_body": "Agent finished the turn",
-    "notif_ask_body": "Agent is waiting for confirmation or answer"
+    "notif_ask_body": "Agent is waiting for confirmation or answer",
+    "notif_btn_allow": "✓ Allow",
+    "notif_btn_deny": "✕ Cancel",
+    "notif_btn_open": "🔍 Open",
+    "notif_action_sent": "Action sent to agent: {action}",
+    "notif_mobile_hint": "Mobile browsers require HTTPS. On iOS, add site to Home Screen (PWA)."
   },
   "settings": {
     "title": "Agent Settings",

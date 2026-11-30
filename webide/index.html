@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#1e1e1e">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.json">
 <title>agy webide</title>
 <link rel="stylesheet" href="{{XTERM}}/css/xterm.css">
 <style>
@@ -2212,6 +2214,25 @@ let notifEnabled = localStorage.getItem('agy_notifications') !== 'false';
 let agentWorking = false;
 let agentIdleTimer = null;
 let lastNotifTime = 0;
+let swRegistration = null;
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    .then(reg => {
+      swRegistration = reg;
+    })
+    .catch(err => {
+      console.warn('[SW] Register failed:', err);
+    });
+
+  navigator.serviceWorker.addEventListener('message', ev => {
+    const data = ev.data || {};
+    if (data.type === 'notification-action') {
+      const act = data.action;
+      toast(t('term.notif_action_sent', { action: act }) || `Действие передано агенту: ${act}`, 'ok');
+    }
+  });
+}
 
 function updateNotifBtn() {
   const btn = $('#btn-notif');
@@ -2251,12 +2272,25 @@ async function toggleNotifications() {
     toast('Ваш браузер не поддерживает Notifications API');
     return;
   }
+  const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (!isSecure) {
+    toast(t('term.notif_mobile_hint') || 'Для мобильных браузеров требуется HTTPS. На iOS добавьте сайт на экран «Домой» (PWA).', 'warn');
+  }
+
   if (Notification.permission === 'default') {
-    const res = await Notification.requestPermission();
+    let res = 'default';
+    try {
+      res = await Notification.requestPermission();
+    } catch (_) {
+      res = await new Promise(resolve => Notification.requestPermission(resolve));
+    }
     if (res === 'granted') {
       notifEnabled = true;
       localStorage.setItem('agy_notifications', 'true');
       toast(t('term.notif_on') || 'Уведомления браузера включены', 'ok');
+      if ('serviceWorker' in navigator && !swRegistration) {
+        try { swRegistration = await navigator.serviceWorker.ready; } catch (_) {}
+      }
     } else if (res === 'denied') {
       toast(t('term.notif_denied') || 'Уведомления заблокированы в настройках браузера');
     }
@@ -2270,27 +2304,75 @@ async function toggleNotifications() {
   updateNotifBtn();
 }
 
-function sendAgentNotification(title, body, tag = 'agy-alert') {
+async function sendAgentNotification(title, body, tag = 'agy-alert') {
   const now = Date.now();
   if (now - lastNotifTime < 2500) return;
   lastNotifTime = now;
 
-  if (window.Notification && Notification.permission === 'granted' && notifEnabled) {
+  if (!notifEnabled) return;
+
+  const isAsking = tag === 'agy-question';
+  const actions = isAsking ? [
+    { action: 'allow', title: t('term.notif_btn_allow') || '✓ Разрешить' },
+    { action: 'deny', title: t('term.notif_btn_deny') || '✕ Отмена' }
+  ] : [
+    { action: 'open', title: t('term.notif_btn_open') || '🔍 Открыть' }
+  ];
+
+  const notifOptions = {
+    body: (body || '').slice(0, 300),
+    tag: tag,
+    icon: '/favicon.ico',
+    badge: '/favicon.ico',
+    vibrate: isAsking ? [200, 100, 200, 100, 200] : [150, 80, 150],
+    data: {
+      projectId: S.project,
+      tag: tag,
+      isAsking: isAsking,
+      url: window.location.href,
+      time: Date.now()
+    },
+    actions: actions
+  };
+
+  let shown = false;
+
+  // 1. Сначала пробуем ServiceWorker (ОБЯЗАТЕЛЕН на Android и iOS PWA, а также для кнопок действий actions)
+  if ('serviceWorker' in navigator) {
+    try {
+      let reg = swRegistration;
+      if (!reg || !reg.showNotification) {
+        reg = await navigator.serviceWorker.ready;
+      }
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, notifOptions);
+        shown = true;
+      }
+    } catch (e) {
+      console.warn('[Notif] SW showNotification failed, trying fallback:', e);
+    }
+  }
+
+  // 2. Fallback на window.Notification для десктопных браузеров без активного SW
+  if (!shown && window.Notification && Notification.permission === 'granted') {
     try {
       const n = new Notification(title, {
-        body: (body || '').slice(0, 200),
-        tag,
-        icon: '/favicon.ico'
+        body: notifOptions.body,
+        tag: notifOptions.tag,
+        icon: notifOptions.icon
       });
       n.onclick = () => {
         window.focus();
         n.close();
       };
-    } catch (e) {}
+      shown = true;
+    } catch (e) {
+      console.warn('[Notif] window.Notification fallback failed:', e);
+    }
   }
 
   if (!document.hidden) {
-    toast(`${title}: ${(body || '').slice(0, 100)}`, tag === 'agy-question' ? 'warn' : 'ok');
+    toast(`${title}: ${(body || '').slice(0, 100)}`, isAsking ? 'warn' : 'ok');
   }
 }
 
@@ -2335,7 +2417,11 @@ function checkAgentTurnState() {
 
   if (isAsking) {
     const title = t('term.notif_ask_title', { name: projName }) || `❓ ${projName}: Требуется подтверждение`;
-    sendAgentNotification(title, lastLine || t('term.notif_ask_body') || 'Агент ожидает подтверждения или ответа', 'agy-question');
+    let promptBody = '';
+    if (contentLines.length > 0) {
+      promptBody = contentLines.slice(-3).join(' ').replace(/\s+/g, ' ').trim();
+    }
+    sendAgentNotification(title, promptBody || lastLine || t('term.notif_ask_body') || 'Агент ожидает подтверждения или ответа', 'agy-question');
   } else {
     const title = t('term.notif_done_title', { name: projName }) || `✅ ${projName}: Задача завершена`;
     sendAgentNotification(title, lastLine || t('term.notif_done_body') || 'Агент закончил выполнение', 'agy-done');

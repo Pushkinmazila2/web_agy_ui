@@ -1867,6 +1867,31 @@ async def api_lang_get(request):
     )
 
 
+async def sw_js(request):
+    p = BASE / "sw.js"
+    if not p.is_file():
+        raise web.HTTPNotFound()
+    return web.Response(
+        text=p.read_text(encoding="utf-8"),
+        content_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache",
+            "Service-Worker-Allowed": "/"
+        }
+    )
+
+
+async def manifest_json(request):
+    p = BASE / "manifest.json"
+    if not p.is_file():
+        raise web.HTTPNotFound()
+    return web.Response(
+        text=p.read_text(encoding="utf-8"),
+        content_type="application/manifest+json",
+        headers={"Cache-Control": "public, max-age=86400"}
+    )
+
+
 async def index(request):
     """Если библиотеки скачаны в VENDOR_DIR, отдаём их локально, иначе берём с CDN."""
     local = all((VENDOR / m).is_file() for m in LOCAL_MARKERS)
@@ -1880,6 +1905,8 @@ def main():
     app = web.Application(middlewares=[guard], client_max_size=MAX_FILE + 2 ** 20)
     app.add_routes([
         web.get("/", index),
+        web.get("/sw.js", sw_js),
+        web.get("/manifest.json", manifest_json),
         web.get("/favicon.ico", lambda r: web.Response(status=204)),
         web.get("/api/projects", api_projects),
         web.get("/api/tree", api_tree),
