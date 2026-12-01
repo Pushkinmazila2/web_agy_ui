@@ -214,10 +214,15 @@
   .dlg h4 { margin:6px 0 0; padding-bottom:4px; border-bottom:1px solid var(--line); font-size:12px; text-transform:uppercase; letter-spacing:.3px; color:#9cdcfe; }
   .fgrid { display:grid; grid-template-columns:1fr 1fr; gap:8px 16px; align-items:start; }
   @media (max-width:640px) { .fgrid { grid-template-columns:1fr; } }
-  .fld { display:flex; flex-direction:column; gap:3px; } .fld.chk { flex-direction:row; align-items:center; gap:8px; color:var(--fg); }
+  .fld { display:flex; flex-direction:column; gap:3px; color:var(--dim); } .fld.chk { flex-direction:row; align-items:center; gap:8px; color:var(--fg); }
   .fld.chk input { width:auto; } .fld.full { grid-column:1 / -1; }
   .fld small { color:var(--dim); } .fld.warn span { color:#f48771; }
   .fld textarea { font-family:ui-monospace, monospace; min-height:60px; resize:vertical; }
+  .model-ctl { display:flex; flex-direction:column; gap:4px; }
+  .model-row { display:flex; gap:4px; align-items:center; }
+  .model-row select { flex:1; min-width:0; }
+  .model-refresh-btn { flex:none; padding:3px 8px; line-height:1.2; }
+  .model-err { color:#f48771 !important; }
   .dlg .hint { color:var(--dim); margin:0; } .dlg .hint code { color:var(--fg); }
   .dlg input[type=text], .dlg input[type=number], .dlg select, .dlg textarea { width:100%; color:var(--fg); }
   .dlg input { color:var(--fg); } .dlg .btns { display:flex; justify-content:flex-end; gap:8px; }
@@ -2562,13 +2567,118 @@ async function restartAgent(cont) {
   ended = false; connect();
 }
 async function agentSettings() {
+  const modelsReq = fetch('/api/agy/models');
   const r = await fetch(api('/api/agy/settings', { project: S.project }));
   if (!r.ok) return toast(await errText(r));
   const d = await r.json(), P = d.project;
   const ov = h('div'); ov.id = 'modal';
   const box = h('form', 'dlg wide'); box.append(h('h3', '', t('settings.title')));
   const ctl = {};  // имя -> {get()}
-  const field = (cls, label, input, help) => { const l = h('label', 'fld ' + cls); if (cls.includes('chk')) l.append(input, h('span', '', label)); else l.append(h('span', '', label), input); if (help) l.append(h('small', '', help)); return l; };
+  const modelCtrls = [];
+  let modelsBusy = false;
+  const field = (cls, label, input, help) => {
+    const isComp = !cls.includes('chk') && input && input.tagName === 'DIV';
+    const l = h(isComp ? 'div' : 'label', 'fld ' + cls);
+    if (cls.includes('chk')) l.append(input, h('span', '', label));
+    else l.append(h('span', '', label), input);
+    if (help) l.append(h('small', '', help));
+    return l;
+  };
+  async function loadModels(refresh, initialPromise) {
+    if (modelsBusy && !initialPromise) return;
+    modelsBusy = true;
+    for (const c of modelCtrls) c.setBusy(true);
+    let res;
+    try {
+      const mr = initialPromise ? await initialPromise : await fetch(api('/api/agy/models', refresh ? { refresh: '1' } : {}));
+      if (!mr.ok) res = { ok: false, models: [], error: await errText(mr) };
+      else res = await mr.json();
+    } catch (e) {
+      res = { ok: false, models: [], error: e.message || String(e) };
+    } finally {
+      modelsBusy = false;
+      for (const c of modelCtrls) c.setBusy(false);
+    }
+    if (!ov.isConnected) return;
+    for (const c of modelCtrls) c.apply(res);
+  }
+  function createModelControl(initialVal, emptyLabel) {
+    const wrap = h('div', 'model-ctl');
+    const rowEl = h('div', 'model-row');
+    const sel = h('select');
+    const refBtn = h('button', 'model-refresh-btn', '↻');
+    refBtn.type = 'button';
+    refBtn.title = t('settings.model_refresh');
+    refBtn.onclick = () => loadModels(true);
+    const customInp = h('input');
+    customInp.type = 'text';
+    customInp.spellcheck = false;
+    customInp.placeholder = t('settings.model_custom_ph');
+    customInp.style.display = 'none';
+    const errEl = h('small', 'model-err');
+    errEl.style.display = 'none';
+    rowEl.append(sel, refBtn);
+    wrap.append(rowEl, customInp, errEl);
+
+    const addOpt = (val, text, disabled) => {
+      const op = h('option', '', text);
+      op.value = val;
+      if (disabled) op.disabled = true;
+      sel.append(op);
+    };
+    const init = (initialVal || '').trim();
+    addOpt('', emptyLabel);
+    if (init) addOpt(init, init);
+    addOpt('', '── ' + t('settings.model_loading') + ' ──', true);
+    addOpt('__custom__', t('settings.model_custom'));
+    sel.value = init;
+
+    sel.onchange = () => {
+      const isCustom = sel.value === '__custom__';
+      customInp.style.display = isCustom ? '' : 'none';
+      if (isCustom) customInp.focus();
+    };
+
+    modelCtrls.push({
+      setBusy(busy) {
+        refBtn.disabled = busy;
+        refBtn.textContent = busy ? '⏳' : '↻';
+      },
+      apply(res) {
+        const wasCustom = sel.value === '__custom__';
+        const cur = wasCustom ? customInp.value.trim() : sel.value;
+        sel.textContent = '';
+        addOpt('', emptyLabel);
+        const seen = new Set();
+        for (const m of (res.models || [])) {
+          if (!m || !m.id || seen.has(m.id)) continue;
+          seen.add(m.id);
+          const lbl = (m.label && m.label !== m.id) ? `${m.label} (${m.id})` : m.id;
+          addOpt(m.id, lbl);
+        }
+        if (cur && !wasCustom && !seen.has(cur)) {
+          addOpt(cur, t('settings.model_saved_unknown', { id: cur }));
+        }
+        addOpt('__custom__', t('settings.model_custom'));
+        if (wasCustom) {
+          sel.value = '__custom__';
+          customInp.style.display = '';
+        } else {
+          sel.value = cur || '';
+          customInp.style.display = 'none';
+        }
+        if (res.error) {
+          errEl.textContent = t('settings.model_load_err', { err: res.error });
+          errEl.style.display = '';
+        } else {
+          errEl.textContent = '';
+          errEl.style.display = 'none';
+        }
+      }
+    });
+
+    return [wrap, () => (sel.value === '__custom__' ? customInp.value.trim() : sel.value)];
+  }
   const mk = {
     text: (v, ph) => { const i = h('input'); i.type = 'text'; i.value = v ?? ''; i.placeholder = ph || ''; i.spellcheck = false; return [i, () => i.value.trim()]; },
     int: v => { const i = h('input'); i.type = 'number'; i.value = v ?? ''; return [i, () => i.value === '' ? null : parseInt(i.value, 10)]; },
@@ -2584,7 +2694,7 @@ async function agentSettings() {
   if (!P.hasPlaceholder) box.append(h('p', 'hint', t('settings.no_placeholder')));
   const fl = P.flags || {}, fg = h('div', 'fgrid'), fctl = {};
   const addF = (key, cls, label, [el, get], help) => { fctl[key] = get; fg.append(field(cls, label, el, help)); };
-  addF('model', '', '--model', mk.text(fl.model, t('settings.model_ph')));
+  addF('model', '', '--model', createModelControl(fl.model, t('settings.model_ph')));
   addF('mode', '', '--mode', mk.select(fl.mode, P.modes.filter(Boolean), t('settings.default_val')));
   addF('effort', '', '--effort', mk.text(fl.effort, t('settings.effort_ph')));
   addF('extra', '', t('settings.extra_args'), mk.text(fl.extra, t('settings.extra_args_ph')));
@@ -2607,7 +2717,8 @@ async function agentSettings() {
       const help = t('settings.schema.' + f.key + '.help') || f.help;
       const ph = f.default ? t('settings.default_hint', { val: f.default }) : '';
       let pair;
-      if (f.type === 'select') pair = mk.select(v, f.options);
+      if (f.key === 'model') pair = createModelControl(d.values[f.key], t('settings.default_val'));
+      else if (f.type === 'select') pair = mk.select(v, f.options);
       else if (f.type === 'text') pair = mk.text(d.values[f.key], ph);
       else pair = mk[f.type](v);
       ctl[f.key] = pair[1];
@@ -2637,6 +2748,7 @@ async function agentSettings() {
   }
   save1.onclick = () => doSave(false); save2.onclick = () => doSave(true);
   document.body.append(ov);
+  loadModels(false, modelsReq);
 }
 $('#agy-set').onclick = agentSettings;
 

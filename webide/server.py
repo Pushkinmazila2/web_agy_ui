@@ -861,6 +861,117 @@ async def api_limits(request):
     return web.json_response(await get_limits(cwd, request.query.get("refresh") == "1"))
 
 
+# ───────────────────────── доступные модели (agy models) ─────────────────────────
+
+MODELS_TTL = float(os.environ.get("MODELS_TTL", "300"))
+MODELS_CMD = os.environ.get("MODELS_CMD", "")
+_models_cache = {"t": 0.0, "data": None}
+_models_lock = asyncio.Lock()
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\r")
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+
+
+def parse_models(text):
+    """Разбирает вывод `agy models` в список [{"id": ..., "label": ...}]."""
+    models = []
+    seen = set()
+    cleaned = _ANSI_RE.sub("", text or "")
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "\t" in line:
+            mid, label = line.split("\t", 1)
+        else:
+            parts = re.split(r"\s{2,}", line, maxsplit=1)
+            mid, label = parts if len(parts) == 2 else (line, line)
+        mid = mid.strip()
+        label = label.strip() or mid
+        if not mid or not _MODEL_ID_RE.fullmatch(mid) or mid in seen:
+            continue
+        seen.add(mid)
+        models.append({"id": mid, "label": label})
+    return models
+
+
+def _clean_models_stderr(stderr_text):
+    cleaned = _ANSI_RE.sub("", stderr_text or "")
+    lines = []
+    for raw in cleaned.splitlines():
+        ln = raw.strip("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏ \t")
+        if ln and ln != "Fetching available models...":
+            lines.append(ln)
+    return "; ".join(lines)
+
+
+async def probe_models():
+    """Запускает `agy models` и возвращает (models, error)."""
+    if MODELS_CMD:
+        proc = await asyncio.create_subprocess_shell(
+            MODELS_CMD,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    else:
+        agy_bin = os.environ.get("AGY_BIN", "agy")
+        resolved = shutil.which(agy_bin)
+        if not resolved and not os.path.isabs(agy_bin):
+            fallback = Path.home() / ".local" / "bin" / agy_bin
+            if fallback.is_file() and os.access(fallback, os.X_OK):
+                resolved = str(fallback)
+        if not resolved and not (os.path.isabs(agy_bin) and os.access(agy_bin, os.X_OK)):
+            return [], f"Команда не найдена: {agy_bin}"
+        proc = await asyncio.create_subprocess_exec(
+            resolved or agy_bin,
+            "models",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await proc.wait()
+        except Exception:
+            pass
+        return [], "Таймаут ожидания agy models"
+    out_text = stdout.decode("utf-8", "replace")
+    err_text = _clean_models_stderr(stderr.decode("utf-8", "replace"))
+    if proc.returncode != 0:
+        msg = err_text or _ANSI_RE.sub("", out_text).strip() or f"код выхода {proc.returncode}"
+        return [], msg[:300]
+    models = parse_models(out_text)
+    if not models:
+        return [], err_text[:300] or "Список доступных моделей пуст"
+    return models, None
+
+
+async def get_models(force=False):
+    async with _models_lock:
+        now = time.time()
+        cached = _models_cache["data"]
+        age = now - _models_cache["t"]
+        if not force and cached and cached.get("ok") and age < MODELS_TTL:
+            return {**cached, "age": round(age)}
+        try:
+            models, err = await probe_models()
+        except Exception as e:
+            models, err = [], f"не удалось запустить agy models: {e!r}"
+        data = {"ok": bool(models) and not err, "models": models, "error": err, "ts": now}
+        if data["ok"] or not cached or not cached.get("models"):
+            _models_cache["data"] = data
+            _models_cache["t"] = now if data["ok"] else 0.0
+            return {**data, "age": 0}
+        return {**cached, "error": err, "age": round(now - _models_cache["t"])}
+
+
+async def api_agy_models(request):
+    return web.json_response(await get_models(request.query.get("refresh") == "1"))
+
+
 async def api_agy_get(request):
     cfg, exists, err = read_settings()
     out = {"path": str(SETTINGS_PATH), "exists": exists, "error": err, "schema": SCHEMA, "values": cfg}
@@ -1924,6 +2035,7 @@ def main():
         web.put("/api/agy/settings", api_agy_put),
         web.put("/api/agy/flags", api_agy_flags),
         web.post("/api/agy/restart", api_agy_restart),
+        web.get("/api/agy/models", api_agy_models),
         web.get("/api/mcp", api_mcp_get),
         web.post("/api/mcp/save", api_mcp_save),
         web.post("/api/mcp/toggle", api_mcp_toggle),
