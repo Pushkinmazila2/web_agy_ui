@@ -21,7 +21,9 @@ import termios
 import time
 import mimetypes
 import sqlite3
+import tarfile
 import urllib.request
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1683,6 +1685,89 @@ async def api_term_kill(request):
 
 # ───────────────────────── создание / переименование / удаление ─────────────────────────
 
+def _pack_archive(src: Path, dst: Path, fmt: str):
+    if fmt == "zip":
+        with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zf:
+            if src.is_dir():
+                for item in sorted(src.rglob("*")):
+                    zf.write(item, str(Path(src.name) / item.relative_to(src)))
+            else:
+                zf.write(src, src.name)
+    elif fmt in ("tar", "tar.gz"):
+        mode = "w:gz" if fmt == "tar.gz" else "w"
+        with tarfile.open(dst, mode) as tf:
+            tf.add(src, arcname=src.name)
+    else:
+        raise ValueError(f"неподдерживаемый формат: {fmt}")
+
+
+def _unpack_archive(archive: Path, dest: Path):
+    dest_resolved = dest.resolve()
+    name = archive.name.lower()
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive, "r") as zf:
+            for info in zf.infolist():
+                target = (dest_resolved / info.filename).resolve()
+                if not target.is_relative_to(dest_resolved):
+                    raise ValueError(f"небезопасный путь в архиве: {info.filename}")
+            zf.extractall(dest_resolved)
+    elif any(name.endswith(ext) for ext in (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")):
+        with tarfile.open(archive, "r:*") as tf:
+            for member in tf.getmembers():
+                target = (dest_resolved / member.name).resolve()
+                if not target.is_relative_to(dest_resolved):
+                    raise ValueError(f"небезопасный путь в архиве: {member.name}")
+                if member.issym() or member.islnk():
+                    link_target = (target.parent / member.linkname).resolve()
+                    if not link_target.is_relative_to(dest_resolved):
+                        raise ValueError(f"небезопасная ссылка в архиве: {member.name}")
+            tf.extractall(dest_resolved)
+    else:
+        raise ValueError("неподдерживаемый формат архива")
+
+
+async def api_upload(request):
+    reader = await request.multipart()
+    proj_name = None
+    target_dir = ""
+    uploaded = []
+    dest_dir = None
+    root = None
+
+    while True:
+        field = await reader.next()
+        if field is None:
+            break
+        if field.name == "project":
+            proj_name = (await field.read(decode=True)).decode("utf-8", "replace")
+        elif field.name == "path":
+            target_dir = (await field.read(decode=True)).decode("utf-8", "replace")
+        elif field.name == "file":
+            if dest_dir is None:
+                proj = get_project(proj_name)
+                root, dest_dir = resolve(proj, target_dir)
+                if dest_dir.exists() and not dest_dir.is_dir():
+                    raise web.HTTPBadRequest(text="целевой путь не является папкой")
+                dest_dir.mkdir(parents=True, exist_ok=True)
+            fname = Path(field.filename or "").name
+            if not fname or fname in (".", ".."):
+                continue
+            dest = (dest_dir / fname).resolve()
+            if not dest.is_relative_to(root):
+                raise web.HTTPForbidden(text="недопустимый путь")
+            with open(dest, "wb") as f:
+                while True:
+                    chunk = await field.read_chunk()
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            uploaded.append(str(dest.relative_to(root)))
+
+    if not uploaded:
+        raise web.HTTPBadRequest(text="нет файлов для загрузки")
+    return web.json_response({"ok": True, "files": uploaded})
+
+
 async def api_fs(request):
     b = await request.json()
     proj = get_project(b.get("project"))
@@ -1714,9 +1799,31 @@ async def api_fs(request):
                 shutil.rmtree(p)
             else:
                 p.unlink()
+        elif op == "pack":
+            if not p.exists():
+                raise web.HTTPNotFound(text="не найдено")
+            fmt = b.get("format", "zip")
+            if fmt not in ("zip", "tar", "tar.gz"):
+                raise web.HTTPBadRequest(text="неподдерживаемый формат")
+            to_rel = b.get("to") or f"{b.get('path', '').rstrip('/')}.{fmt}"
+            _, q = resolve(proj, to_rel)
+            if q.exists():
+                raise web.HTTPConflict(text="уже существует")
+            q.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(_pack_archive, p, q, fmt)
+        elif op == "unpack":
+            if not p.is_file():
+                raise web.HTTPNotFound(text="архив не найден")
+            to_rel = b.get("to")
+            if to_rel is not None:
+                _, dest = resolve(proj, to_rel)
+            else:
+                dest = p.parent
+            dest.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(_unpack_archive, p, dest)
         else:
             raise web.HTTPBadRequest(text="unknown op")
-    except OSError as e:
+    except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
         raise web.HTTPBadRequest(text=str(e))
     return web.json_response({"ok": True})
 
@@ -2046,6 +2153,7 @@ def main():
         web.post("/api/agent/key", api_agent_key),
         web.get("/api/agent/screen", api_agent_screen),
         web.post("/api/fs", api_fs),
+        web.post("/api/upload", api_upload),
         web.get("/api/git/status", api_git_status),
         web.get("/api/git/branches", api_git_branches),
         web.get("/api/git/log", api_git_log),

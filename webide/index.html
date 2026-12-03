@@ -665,6 +665,8 @@
       <div id="files-bar">
         <button id="b-newfile" data-i18n-title="files.new_file_title" title="Новый файл">📄＋</button>
         <button id="b-newdir" data-i18n-title="files.new_dir_title" title="Новая папка">📁＋</button>
+        <button id="b-upload" data-i18n-title="files.upload_title" title="Загрузить файлы">⬆</button>
+        <input id="upload-input" type="file" multiple style="display:none">
         <button id="refresh" data-i18n-title="common.refresh" title="Обновить">⟳</button>
       </div>
       <div id="tree" tabindex="0"></div>
@@ -1155,8 +1157,20 @@ document.addEventListener('click', hideCtx);
 function showCtx(ev, tNode) {
   ev.preventDefault(); ev.stopPropagation();
   const base = tNode ? (tNode.dir ? tNode.path : parentOf(tNode.path)) : '';
-  const items = [[t('files.new_file'), () => newEntry('file', base)], [t('files.new_dir'), () => newEntry('dir', base)]];
-  if (tNode) items.push([t('files.rename'), () => renameEntry(tNode)], [t('files.delete'), () => deleteEntry(tNode)]);
+  const items = [
+    [t('files.new_file'), () => newEntry('file', base)],
+    [t('files.new_dir'), () => newEntry('dir', base)],
+    [t('files.upload'), () => pickUpload(base)],
+  ];
+  if (tNode) {
+    items.push([t('files.rename'), () => renameEntry(tNode)], [t('files.delete'), () => deleteEntry(tNode)]);
+    if (!tNode.dir && isArchive(tNode.path)) items.push([t('files.unpack'), () => unpackEntry(tNode)]);
+    items.push(
+      [t('files.pack_zip'), () => packEntry(tNode, 'zip')],
+      [t('files.pack_tar'), () => packEntry(tNode, 'tar')],
+      [t('files.pack_tgz'), () => packEntry(tNode, 'tar.gz')],
+    );
+  }
   const m = $('#ctx'); m.textContent = '';
   for (const [label, fn] of items) { const d = h('div', '', label); d.onclick = () => { hideCtx(); fn(); }; m.append(d); }
   m.style.display = 'block';
@@ -1207,8 +1221,44 @@ async function deleteEntry(tNode) {
   S.sel = { path: '', dir: true };
   await refreshTree(); gitStatus(true);
 }
+let _uploadBase = '';
+function pickUpload(base) {
+  _uploadBase = base || '';
+  const inp = $('#upload-input');
+  inp.value = '';
+  inp.click();
+}
+async function uploadFiles(files, base) {
+  if (!files || !files.length) return;
+  const fd = new FormData();
+  fd.append('project', S.project);
+  fd.append('path', base || '');
+  for (const f of files) fd.append('file', f, f.name);
+  const r = await fetch('/api/upload', { method: 'POST', body: fd });
+  if (!r.ok) { toast(await errText(r)); return; }
+  const data = await r.json();
+  if (base) S.expanded.add(base);
+  for (let d = base; d; d = parentOf(d)) S.expanded.add(d);
+  await refreshTree(); gitStatus(true);
+  toast(t('files.upload_ok', { n: (data.files || []).length }));
+}
+const isArchive = p => /\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(p);
+async function packEntry(tNode, format) {
+  if (!await fsOp({ op: 'pack', path: tNode.path, format })) return;
+  const base = parentOf(tNode.path);
+  if (base) S.expanded.add(base);
+  await refreshTree(); gitStatus(true);
+}
+async function unpackEntry(tNode) {
+  if (!await fsOp({ op: 'unpack', path: tNode.path })) return;
+  const base = parentOf(tNode.path);
+  if (base) S.expanded.add(base);
+  await refreshTree(); gitStatus(true);
+}
 $('#b-newfile').onclick = () => newEntry('file', selBase());
 $('#b-newdir').onclick = () => newEntry('dir', selBase());
+$('#b-upload').onclick = () => pickUpload(selBase());
+$('#upload-input').onchange = e => uploadFiles(e.target.files, _uploadBase);
 $('#refresh').onclick = () => { refreshTree(); gitStatus(true); };
 $('#tree').onkeydown = e => {
   if (!S.sel.path) return;
